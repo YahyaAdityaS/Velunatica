@@ -1,0 +1,142 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { MagnifyingGlass } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { Logo } from "./logo";
+import { SearchDialog } from "./search-dialog";
+import { ThemeToggle } from "./theme-toggle";
+
+const links = [
+  { href: "/", label: "Pustaka" },
+  { href: "/#stabilo", label: "Stabilo" },
+];
+
+export function SiteNav() {
+  const pathname = usePathname();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [stabiloActive, setStabiloActive] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (typing) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Track whether the "Stabilo terakhir" section is in the reading band so
+  // the matching nav item lights up while scrolling the library.
+  useEffect(() => {
+    if (pathname !== "/") return;
+
+    let frame = 0;
+    const update = () => {
+      const section = document.getElementById("stabilo");
+      if (!section) {
+        setStabiloActive(false);
+        return;
+      }
+      const rect = section.getBoundingClientRect();
+      const viewport = window.innerHeight;
+      setStabiloActive(
+        rect.top < viewport * 0.62 && rect.bottom > viewport * 0.38,
+      );
+    };
+
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        update();
+      });
+    };
+
+    const initial = window.setTimeout(update, 0);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    window.addEventListener("hashchange", onScroll);
+    return () => {
+      window.clearTimeout(initial);
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("hashchange", onScroll);
+    };
+  }, [pathname]);
+
+  return (
+    <header className="sticky top-0 z-40 px-3 pt-3 sm:px-5 sm:pt-4">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 -top-3 h-24 bg-gradient-to-b from-bg via-bg/80 to-transparent"
+      />
+      <nav
+        aria-label="Navigasi utama"
+        className="glass relative mx-auto flex h-16 max-w-[1400px] items-center gap-2 rounded-full px-2.5 sm:px-4"
+      >
+        <Logo className="px-2 sm:px-1" />
+
+        <div className="ml-4 hidden items-center gap-1 sm:flex">
+          {links.map((link) => {
+            const active =
+              pathname === "/" &&
+              (link.href === "/" ? !stabiloActive : stabiloActive);
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                aria-current={active ? "page" : undefined}
+                className={`rounded-full px-3.5 py-2 text-[13.5px] font-medium transition-colors ${
+                  active
+                    ? "bg-surface-2 text-fg"
+                    : "text-muted hover:text-fg"
+                }`}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="hidden h-10 items-center gap-2.5 rounded-full border border-line bg-surface-2/60 pl-3 pr-2 text-[13px] text-muted transition-colors hover:border-line-strong hover:text-fg md:flex md:w-[230px]"
+            aria-label="Cari buku"
+          >
+            <MagnifyingGlass size={16} />
+            <span className="flex-1 text-left">Cari buku</span>
+            <span className="kbd">⌘K</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="icon-btn md:hidden"
+            aria-label="Cari buku"
+          >
+            <MagnifyingGlass size={19} />
+          </button>
+          <ThemeToggle />
+        </div>
+      </nav>
+
+      <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+    </header>
+  );
+}
