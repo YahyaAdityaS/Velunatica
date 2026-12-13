@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getBook } from "@/lib/books";
+import { getBook } from "@/lib/catalog";
 import { SiteShell } from "@/components/site-shell";
 import { BookDetailView } from "@/components/book/book-detail-view";
 
@@ -19,7 +19,7 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const book = getBook(id);
+  const book = await getBook(id);
   if (!book) return { title: "Buku tidak ditemukan" };
   return {
     title: book.title,
@@ -36,7 +36,7 @@ export default async function BookPage({
 }) {
   const { id } = await params;
   const { tab } = await searchParams;
-  const book = getBook(id);
+  const book = await getBook(id);
   if (!book) notFound();
 
   return (

@@ -2,8 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChangeEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import {
   ArrowsInSimple,
   ArrowsOutSimple,
@@ -13,19 +19,22 @@ import {
   CaretRight,
   Check,
   Highlighter,
+  ListBullets,
+  NotePencil,
   Trash,
   X,
 } from "@phosphor-icons/react";
-import { highlightColors } from "@/lib/books";
+import { highlightColors, pageLabel } from "@/lib/books";
 import { useLibrary } from "@/lib/store";
 import { clamp, cn } from "@/lib/utils";
+import { preloadPdfPages } from "@/lib/pdf";
 import type { Book } from "@/lib/types";
 import { BookCover } from "@/components/book-cover";
 import { PaperPage } from "./paper-page";
 import styles from "./reader.module.css";
 
 type Flip = { dir: "next" | "prev"; from: number; to: number };
-type DrawerId = "penanda" | "stabilo";
+type DrawerId = "toc" | "penanda" | "stabilo";
 type SelectionMenu = {
   x: number;
   y: number;
@@ -73,8 +82,10 @@ export function ReaderView({
   } = useLibrary();
 
   const total = book.pages.length;
+  const pageOffset = book.page_offset;
+  const storedPage = progress[book.id]?.currentPage ?? 0;
   const resumePage = clamp(
-    initialPage ?? Math.max(progress[book.id] ?? 0, 1),
+    initialPage ?? Math.max(storedPage, 1),
     1,
     total,
   );
@@ -92,8 +103,12 @@ export function ReaderView({
   const [closing, setClosing] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
   const [drawer, setDrawer] = useState<DrawerId | null>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerId>("penanda");
+  const [drawerTab, setDrawerTab] = useState<DrawerId>("toc");
   const [selMenu, setSelMenu] = useState<SelectionMenu | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinNote, setPinNote] = useState("");
+  const [pinColor, setPinColor] = useState<string>(highlightColors[0].value);
+  const [jumpValue, setJumpValue] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -105,17 +120,35 @@ export function ReaderView({
   const hideTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
 
-  const pinned = Boolean(drawer) || Boolean(selMenu) || endOpen || closing;
+  const pinned =
+    Boolean(drawer) || Boolean(selMenu) || pinOpen || endOpen || closing;
   const pinnedRef = useRef(pinned);
   const chromeShown = chromeVisible || pinned;
 
   const currentPage = spread + 1;
   const endPage = mobile ? spread + 1 : Math.min(spread + 2, total);
   const bookBookmarks = [...(bookmarks[book.id] ?? [])].sort((a, b) => a - b);
-  const bookHighlights = highlights
-    .filter((highlight) => highlight.bookId === book.id)
-    .sort((a, b) => a.pageNumber - b.pageNumber);
+  const bookHighlights = [...(highlights[book.id] ?? [])].sort(
+    (a, b) => a.page - b.page,
+  );
+  const textHighlights = bookHighlights.filter(
+    (highlight) => highlight.type === "text",
+  );
+  const pagePins = bookHighlights.filter(
+    (highlight) => highlight.type === "page_pin",
+  );
   const isBookmarked = bookBookmarks.includes(currentPage);
+  const hasToc = book.toc.length > 0;
+
+  const printedEnd =
+    endPage - pageOffset >= 1 ? endPage - pageOffset : null;
+  const printedTotal = Math.max(total - pageOffset, 1);
+  const pageCounter =
+    pageOffset === 0
+      ? `Hlm. ${endPage}/${total}`
+      : printedEnd
+        ? `Hlm. ${printedEnd}/${printedTotal} — Page ${endPage}`
+        : `Page ${endPage}/${total}`;
 
   /* ---------------------------- body lock ---------------------------- */
 
@@ -175,13 +208,13 @@ export function ReaderView({
   const closingRef = useRef(closing);
   const mobileRef = useRef(mobile);
   const initialPageRef = useRef(initialPage);
-  const progressRef = useRef(progress[book.id] ?? 0);
+  const progressRef = useRef(progress[book.id]?.currentPage ?? 0);
 
   useEffect(() => {
     closingRef.current = closing;
     mobileRef.current = mobile;
     initialPageRef.current = initialPage;
-    progressRef.current = progress[book.id] ?? 0;
+    progressRef.current = progress[book.id]?.currentPage ?? 0;
   });
 
   // When Next hides this route (Activity), React runs effect cleanups. If the
@@ -196,6 +229,9 @@ export function ReaderView({
       setFlip(null);
       setSelMenu(null);
       setDrawer(null);
+      setPinOpen(false);
+      setPinNote("");
+      setJumpValue("");
       setToast(null);
       if (!wasClosing) return;
       const target = clamp(
@@ -254,7 +290,7 @@ export function ReaderView({
     if (!hydrated || didHydrate.current) return;
     didHydrate.current = true;
     if (initialPage !== null) return;
-    const stored = progress[book.id] ?? 0;
+    const stored = progress[book.id]?.currentPage ?? 0;
     if (stored <= 0) return;
     const page = clamp(stored, 1, total);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time sync with the hydrated library
@@ -270,9 +306,24 @@ export function ReaderView({
   }, [hydrated, initialPage, progress, book.id, total, mobile]);
 
   useEffect(() => {
-    if (closing) return;
-    setProgress(book.id, clamp(endPage, 1, total));
-  }, [book.id, closing, endPage, setProgress, total]);
+    if (!hydrated || closing) return;
+    setProgress(book.id, clamp(endPage, 1, total), total);
+  }, [book.id, closing, endPage, hydrated, setProgress, total]);
+
+  /* ------------------------ scanned pdf preload --------------------- */
+
+  useEffect(() => {
+    if (!book.is_scanned) return;
+    const fileId = book.drive_file_id.trim();
+    if (!fileId) return;
+    preloadPdfPages(fileId, [
+      spread,
+      spread + 1,
+      spread + 2,
+      spread + 3,
+      spread + 4,
+    ]);
+  }, [book.is_scanned, book.drive_file_id, spread]);
 
   /* ---------------------------- fullscreen --------------------------- */
 
@@ -302,6 +353,7 @@ export function ReaderView({
     setFlip(null);
     setSelMenu(null);
     setDrawer(null);
+    setPinOpen(false);
     setEndOpen(false);
     setClosing(true);
   }, [closing]);
@@ -342,6 +394,7 @@ export function ReaderView({
       setDrawer(null);
       return;
     }
+    if (pinOpen) return;
     if (endOpen) return;
     if (mobile) {
       if (spread >= total - 1) {
@@ -356,7 +409,17 @@ export function ReaderView({
       return;
     }
     beginFlip("next", spread + 2);
-  }, [wakeChrome, closing, drawer, endOpen, mobile, spread, total, beginFlip]);
+  }, [
+    wakeChrome,
+    closing,
+    drawer,
+    pinOpen,
+    endOpen,
+    mobile,
+    spread,
+    total,
+    beginFlip,
+  ]);
 
   const handlePrev = useCallback(() => {
     wakeChrome();
@@ -367,6 +430,7 @@ export function ReaderView({
       setDrawer(null);
       return;
     }
+    if (pinOpen) return;
     if (endOpen) {
       setEndOpen(false);
       return;
@@ -380,6 +444,7 @@ export function ReaderView({
     wakeChrome,
     closing,
     drawer,
+    pinOpen,
     endOpen,
     spread,
     closeBook,
@@ -406,6 +471,8 @@ export function ReaderView({
   /* ---------------------------- highlight ---------------------------- */
 
   const handleSelection = useCallback(() => {
+    // Scanned pages have no text layer: leave gestures alone.
+    if (book.is_scanned) return;
     if (flipLock.current || closing || drawer) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
@@ -429,14 +496,15 @@ export function ReaderView({
       text: text.slice(0, 900),
       pageIndex: index,
     });
-  }, [closing, drawer]);
+  }, [book.is_scanned, closing, drawer]);
 
   const applyHighlight = useCallback(
     (color: string) => {
       if (!selMenu) return;
       addHighlight({
         bookId: book.id,
-        pageNumber: selMenu.pageIndex + 1,
+        page: selMenu.pageIndex + 1,
+        type: "text",
         text: selMenu.text,
         color,
       });
@@ -447,14 +515,46 @@ export function ReaderView({
     [addHighlight, book.id, selMenu, showToast],
   );
 
-  /* ---------------------------- drawer ------------------------------- */
+  /* ---------------------------- page pin ----------------------------- */
 
-  const openDrawer = useCallback((tab: DrawerId) => {
-    setDrawerTab(tab);
-    setDrawer(tab);
+  const openPin = useCallback(() => {
     setSelMenu(null);
+    setDrawer(null);
+    setPinNote("");
+    setPinOpen(true);
     wakeChrome();
   }, [wakeChrome]);
+
+  const savePin = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const note = pinNote.trim();
+      addHighlight({
+        bookId: book.id,
+        page: currentPage,
+        type: "page_pin",
+        note: note || undefined,
+        color: pinColor,
+      });
+      setPinOpen(false);
+      setPinNote("");
+      showToast(note ? "Catatan halaman disimpan" : "Halaman ditandai");
+    },
+    [addHighlight, book.id, currentPage, pinColor, pinNote, showToast],
+  );
+
+  /* ---------------------------- drawer ------------------------------- */
+
+  const openDrawer = useCallback(
+    (tab: DrawerId) => {
+      setDrawerTab(tab);
+      setDrawer(tab);
+      setSelMenu(null);
+      setPinOpen(false);
+      wakeChrome();
+    },
+    [wakeChrome],
+  );
 
   const jumpToPage = useCallback(
     (pageNumber: number) => {
@@ -464,6 +564,7 @@ export function ReaderView({
       setEndOpen(false);
       setSelMenu(null);
       setDrawer(null);
+      setPinOpen(false);
       setSpread(
         mobile
           ? clamp(target - 1, 0, total - 1)
@@ -476,6 +577,17 @@ export function ReaderView({
     },
     [mobile, total],
   );
+
+  const submitJump = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsed = Number.parseInt(jumpValue, 10);
+    if (!Number.isFinite(parsed)) {
+      showToast("Masukkan nomor halaman PDF");
+      return;
+    }
+    jumpToPage(parsed);
+    setJumpValue("");
+  };
 
   const onScrub = (event: ChangeEvent<HTMLInputElement>) => {
     jumpToPage(Number(event.target.value));
@@ -506,7 +618,8 @@ export function ReaderView({
         event.preventDefault();
         handlePrev();
       } else if (event.key === "Escape") {
-        if (selMenu) setSelMenu(null);
+        if (pinOpen) setPinOpen(false);
+        else if (selMenu) setSelMenu(null);
         else if (drawer) setDrawer(null);
         else if (endOpen) setEndOpen(false);
         else closeBook();
@@ -520,6 +633,7 @@ export function ReaderView({
     handlePrev,
     selMenu,
     drawer,
+    pinOpen,
     endOpen,
     closeBook,
     wakeChrome,
@@ -562,11 +676,11 @@ export function ReaderView({
   const leftThickness = Math.round(thicknessRatio * 18);
   const rightThickness = 18 - leftThickness;
 
-  const highlightsFor = (index: number) =>
-    highlights.filter(
-      (highlight) =>
-        highlight.bookId === book.id && highlight.pageNumber === index + 1,
-    );
+  const textHighlightsFor = (index: number) =>
+    textHighlights.filter((highlight) => highlight.page === index + 1);
+
+  const pinsFor = (index: number) =>
+    pagePins.filter((pin) => pin.page === index + 1);
 
   const isMarked = (index: number) =>
     (bookmarks[book.id] ?? []).includes(index + 1);
@@ -587,12 +701,22 @@ export function ReaderView({
           pageIndex={index}
           side={side}
           paperTheme={paperTheme}
-          highlights={highlightsFor(index)}
+          highlights={textHighlightsFor(index)}
+          pins={pinsFor(index)}
           bookmarked={isMarked(index)}
         />
       </div>
     );
   };
+
+  const drawerLabel =
+    drawer === "toc"
+      ? "Daftar isi"
+      : drawer === "penanda"
+        ? "Daftar penanda"
+        : book.is_scanned
+          ? "Daftar catatan halaman"
+          : "Daftar stabilo";
 
   return (
     <div
@@ -626,7 +750,9 @@ export function ReaderView({
             <p className="truncate font-display text-[15px] font-semibold tracking-[-0.02em]">
               {book.title}
             </p>
-            <p className="truncate text-[11px] text-muted">{book.author}</p>
+            <p className="truncate text-[11px] text-muted">
+              {book.author}
+            </p>
           </div>
 
           <div className="flex items-center gap-1">
@@ -653,6 +779,15 @@ export function ReaderView({
 
               <button
                 type="button"
+                onClick={() => openDrawer("toc")}
+                className="icon-btn size-9"
+                aria-label="Daftar isi"
+                title="Daftar isi"
+              >
+                <ListBullets size={17} />
+              </button>
+              <button
+                type="button"
                 onClick={() => openDrawer("penanda")}
                 className="icon-btn size-9"
                 aria-label="Daftar penanda"
@@ -660,19 +795,31 @@ export function ReaderView({
               >
                 <BookmarkSimple size={17} />
               </button>
-              <button
-                type="button"
-                onClick={() => openDrawer("stabilo")}
-                className="icon-btn size-9"
-                aria-label="Daftar stabilo"
-                title="Daftar stabilo"
-              >
-                <Highlighter size={17} />
-              </button>
+              {book.is_scanned ? (
+                <button
+                  type="button"
+                  onClick={openPin}
+                  className="icon-btn size-9"
+                  aria-label="Tandai bagian / catatan halaman"
+                  title="Tandai bagian / catatan halaman"
+                >
+                  <NotePencil size={17} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openDrawer("stabilo")}
+                  className="icon-btn size-9"
+                  aria-label="Daftar stabilo"
+                  title="Daftar stabilo"
+                >
+                  <Highlighter size={17} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="icon-btn size-9"
+                className="icon-btn hidden size-9 sm:inline-flex"
                 aria-label={
                   fullscreen ? "Keluar dari layar penuh" : "Layar penuh"
                 }
@@ -747,7 +894,8 @@ export function ReaderView({
                       pageIndex={leafFrontIndex}
                       side={leafFrontSide}
                       paperTheme={paperTheme}
-                      highlights={highlightsFor(leafFrontIndex)}
+                      highlights={textHighlightsFor(leafFrontIndex)}
+                      pins={pinsFor(leafFrontIndex)}
                       bookmarked={isMarked(leafFrontIndex)}
                     />
                   </div>
@@ -760,7 +908,8 @@ export function ReaderView({
                       pageIndex={leafBackIndex}
                       side={leafBackSide}
                       paperTheme={paperTheme}
-                      highlights={highlightsFor(leafBackIndex)}
+                      highlights={textHighlightsFor(leafBackIndex)}
+                      pins={pinsFor(leafBackIndex)}
                       bookmarked={isMarked(leafBackIndex)}
                     />
                   </div>
@@ -848,7 +997,7 @@ export function ReaderView({
           />
 
           <span className="shrink-0 px-1 text-[10.5px] font-medium tabular-nums text-muted sm:text-[11px]">
-            Hlm. {endPage}/{total}
+            {pageCounter}
           </span>
 
           <button
@@ -958,7 +1107,7 @@ export function ReaderView({
             key="drawer"
             role="dialog"
             aria-modal="true"
-            aria-label={drawer === "penanda" ? "Daftar penanda" : "Daftar stabilo"}
+            aria-label={drawerLabel}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -987,55 +1136,146 @@ export function ReaderView({
             </div>
 
             <div className="flex gap-1 border-b border-line px-4 py-2.5">
-              <button
-                type="button"
-                onClick={() => setDrawerTab("penanda")}
-                aria-pressed={drawerTab === "penanda"}
-                className={cn(
-                  "flex items-center gap-2 rounded-full px-3 py-1.5 text-[12.5px] font-medium transition-colors",
-                  drawerTab === "penanda"
-                    ? "bg-fg text-bg"
-                    : "text-muted hover:text-fg",
-                )}
-              >
-                Penanda
-                <span className="text-[10px] tabular-nums opacity-70">
-                  {bookBookmarks.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab("stabilo")}
-                aria-pressed={drawerTab === "stabilo"}
-                className={cn(
-                  "flex items-center gap-2 rounded-full px-3 py-1.5 text-[12.5px] font-medium transition-colors",
-                  drawerTab === "stabilo"
-                    ? "bg-fg text-bg"
-                    : "text-muted hover:text-fg",
-                )}
-              >
-                Stabilo
-                <span className="text-[10px] tabular-nums opacity-70">
-                  {bookHighlights.length}
-                </span>
-              </button>
+              {(
+                [
+                  { id: "toc", label: "Daftar Isi" },
+                  { id: "penanda", label: "Penanda" },
+                  {
+                    id: "stabilo",
+                    label: book.is_scanned ? "Catatan" : "Stabilo",
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setDrawerTab(item.id)}
+                  aria-pressed={drawerTab === item.id}
+                  className={cn(
+                    "flex items-center gap-2 rounded-full px-3 py-1.5 text-[12.5px] font-medium transition-colors",
+                    drawerTab === item.id
+                      ? "bg-fg text-bg"
+                      : "text-muted hover:text-fg",
+                  )}
+                >
+                  {item.label}
+                  <span className="text-[10px] tabular-nums opacity-70">
+                    {item.id === "toc"
+                      ? book.toc.length
+                      : item.id === "penanda"
+                        ? bookBookmarks.length
+                        : bookHighlights.length}
+                  </span>
+                </button>
+              ))}
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-3">
-              {drawerTab === "penanda" ? (
+              {drawerTab === "toc" ? (
+                <div className="px-1">
+                  {hasToc ? (
+                    <ul>
+                      {book.toc.map((entry) => (
+                        <li key={`${entry.pdf_page}-${entry.title}`}>
+                          <button
+                            type="button"
+                            onClick={() => jumpToPage(entry.pdf_page)}
+                            className="flex w-full items-start gap-3 rounded-[14px] px-3 py-3 text-left transition-colors hover:bg-surface-2"
+                          >
+                            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+                              <ListBullets size={14} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[13px] font-semibold leading-snug text-fg">
+                                {entry.title}
+                              </span>
+                              <span className="mt-0.5 block text-[11px] text-muted">
+                                {pageLabel(entry.pdf_page, pageOffset)}
+                              </span>
+                            </span>
+                            <ArrowRight
+                              size={13}
+                              className="mt-1 shrink-0 text-muted"
+                            />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="mt-4 rounded-[18px] border border-dashed border-line-strong px-5 py-8 text-center">
+                      <p className="font-display text-[19px] leading-snug">
+                        Daftar isi belum tersedia untuk buku ini
+                      </p>
+                      <p className="mx-auto mt-2 max-w-[34ch] text-[13px] leading-relaxed text-muted">
+                        Kamu tetap bisa melompat langsung ke halaman, atau
+                        membuka penanda yang sudah tersimpan.
+                      </p>
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={submitJump}
+                    className="mt-4 rounded-[16px] border border-line bg-surface-2/40 p-3"
+                  >
+                    <label
+                      htmlFor="reader-jump"
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted"
+                    >
+                      Lompat ke halaman...
+                    </label>
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        id="reader-jump"
+                        type="number"
+                        min={1}
+                        max={total}
+                        value={jumpValue}
+                        onChange={(event) => setJumpValue(event.target.value)}
+                        placeholder={`1–${total}`}
+                        className="h-10 w-full rounded-full border border-line bg-surface px-3 text-[13px] tabular-nums text-fg outline-none transition-colors focus:border-line-strong"
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-primary h-10 shrink-0 px-4 text-[12px]"
+                      >
+                        Buka
+                      </button>
+                    </div>
+                    <p className="mt-2 text-[10.5px] text-muted">
+                      Nomor halaman (1–{total})
+                      {pageOffset > 0
+                        ? ` · halaman buku = nomor − ${pageOffset}`
+                        : ""}
+                    </p>
+                  </form>
+
+                  {!hasToc ? (
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab("penanda")}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line px-4 py-2.5 text-[12.5px] font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-2"
+                    >
+                      <BookmarkSimple size={15} />
+                      Buka Penanda
+                    </button>
+                  ) : null}
+                </div>
+              ) : drawerTab === "penanda" ? (
                 bookBookmarks.length === 0 ? (
                   <div className="mx-2 mt-6 rounded-[18px] border border-dashed border-line-strong px-5 py-10 text-center">
                     <p className="font-display text-lg">Belum ada penanda</p>
                     <p className="mx-auto mt-2 max-w-[32ch] text-[13px] leading-relaxed text-muted">
-                      Tekan ikon penanda di bilah bawah untuk menyimpan
-                      halaman ini.
+                      Tekan ikon penanda di bilah bawah untuk menyimpan halaman
+                      ini.
                     </p>
                   </div>
                 ) : (
                   <ul>
                     {bookBookmarks.map((pageNumber) => {
                       const pageData = book.pages[pageNumber - 1];
-                      const preview = pageData?.paragraphs[0] ?? "";
+                      const preview =
+                        pageData?.paragraphs[0] ??
+                        (book.is_scanned ? "Halaman hasil pindai." : "");
                       return (
                         <li
                           key={pageNumber}
@@ -1051,7 +1291,7 @@ export function ReaderView({
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="text-[12px] font-semibold tabular-nums text-fg">
-                                Halaman {pageNumber}
+                                {pageLabel(pageNumber, pageOffset)}
                               </span>
                               <span className="mt-1 line-clamp-2 block text-[12.5px] leading-relaxed text-muted">
                                 {preview}
@@ -1080,10 +1320,13 @@ export function ReaderView({
                 )
               ) : bookHighlights.length === 0 ? (
                 <div className="mx-2 mt-6 rounded-[18px] border border-dashed border-line-strong px-5 py-10 text-center">
-                  <p className="font-display text-lg">Belum ada stabilo</p>
+                  <p className="font-display text-lg">
+                    {book.is_scanned ? "Belum ada catatan" : "Belum ada stabilo"}
+                  </p>
                   <p className="mx-auto mt-2 max-w-[34ch] text-[13px] leading-relaxed text-muted">
-                    Pilih teks di halaman, lalu pilih warna dari bilah yang
-                    muncul.
+                    {book.is_scanned
+                      ? "Tekan ikon catatan di bilah atas untuk menandai halaman dan menyimpan catatan singkat."
+                      : "Pilih teks di halaman, lalu pilih warna dari bilah yang muncul."}
                   </p>
                 </div>
               ) : (
@@ -1100,24 +1343,44 @@ export function ReaderView({
                       />
                       <button
                         type="button"
-                        onClick={() => jumpToPage(highlight.pageNumber)}
+                        onClick={() => jumpToPage(highlight.page)}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <span className="block font-serif text-[15px] leading-[1.5] text-fg">
-                          &ldquo;{highlight.text}&rdquo;
-                        </span>
+                        {highlight.type === "page_pin" ? (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent">
+                              <NotePencil size={12} />
+                              Catatan halaman
+                            </span>
+                            <span className="mt-1.5 block text-[13.5px] leading-[1.55] text-fg">
+                              {highlight.note || "Tanpa catatan."}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="block font-serif text-[15px] leading-[1.5] text-fg">
+                            &ldquo;{highlight.text}&rdquo;
+                          </span>
+                        )}
                         <span className="mt-2 block text-[11px] text-muted">
-                          Halaman {highlight.pageNumber}
+                          {pageLabel(highlight.page, pageOffset)}
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          removeHighlight(highlight.id);
-                          showToast("Stabilo dihapus");
+                          removeHighlight(book.id, highlight.id);
+                          showToast(
+                            highlight.type === "page_pin"
+                              ? "Catatan dihapus"
+                              : "Stabilo dihapus",
+                          );
                         }}
                         className="icon-btn mt-0.5 size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                        aria-label={`Hapus stabilo di halaman ${highlight.pageNumber}`}
+                        aria-label={`Hapus ${
+                          highlight.type === "page_pin"
+                            ? "catatan"
+                            : "stabilo"
+                        } di halaman ${highlight.page}`}
                       >
                         <Trash size={13} />
                       </button>
@@ -1128,11 +1391,99 @@ export function ReaderView({
             </div>
 
             <div className="border-t border-line px-5 py-3 text-[11px] text-muted">
-              {drawerTab === "penanda"
-                ? `${bookBookmarks.length} penanda tersimpan`
-                : `${bookHighlights.length} kutipan distabilo`}
+              {drawerTab === "toc"
+                ? hasToc
+                  ? `${book.toc.length} bab tersedia`
+                  : "Daftar isi belum tersedia"
+                : drawerTab === "penanda"
+                  ? `${bookBookmarks.length} penanda tersimpan`
+                  : `${bookHighlights.length} ${
+                      book.is_scanned ? "catatan halaman" : "kutipan distabilo"
+                    }`}
             </div>
           </motion.aside>
+        ) : null}
+      </AnimatePresence>
+
+      {/* page pin composer */}
+      <AnimatePresence>
+        {pinOpen ? (
+          <motion.div
+            className="fixed inset-0 z-[48] flex items-center justify-center px-5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <button
+              type="button"
+              className="absolute inset-0 cursor-default bg-black/55 backdrop-blur-[3px]"
+              onClick={() => setPinOpen(false)}
+              aria-label="Tutup catatan halaman"
+            />
+            <motion.form
+              onSubmit={savePin}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Tandai bagian / catatan halaman"
+              initial={{ opacity: 0, y: 16, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.99 }}
+              transition={{ type: "spring", stiffness: 300, damping: 28 }}
+              className="relative w-full max-w-[440px] rounded-[24px] border border-line-strong bg-surface p-6 shadow-[0_40px_100px_-46px_var(--shadow-ink)]"
+            >
+              <p className="meta">Halaman pindai</p>
+              <h2 className="display mt-2 text-[1.55rem] leading-tight">
+                Tandai bagian / catatan halaman
+              </h2>
+              <p className="mt-2 text-[13px] leading-relaxed text-muted">
+                {pageLabel(currentPage, pageOffset)} · pilih warna penanda dan
+                tulis catatan singkat.
+              </p>
+              <textarea
+                value={pinNote}
+                onChange={(event) => setPinNote(event.target.value)}
+                rows={4}
+                maxLength={400}
+                placeholder="Catatan singkat untuk halaman ini..."
+                className="mt-4 w-full resize-none rounded-[14px] border border-line bg-surface-2/50 p-3 text-[13.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-muted focus:border-line-strong"
+              />
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {highlightColors.map((color) => (
+                  <button
+                    key={color.value}
+                    type="button"
+                    onClick={() => setPinColor(color.value)}
+                    aria-pressed={pinColor === color.value}
+                    aria-label={`Warna penanda ${color.name}`}
+                    title={color.name}
+                    className={cn(
+                      "size-7 rounded-full border shadow-[inset_0_0_0_1px_rgba(0,0,0,0.14)] transition-transform",
+                      pinColor === color.value
+                        ? "scale-110 border-black/30 ring-2 ring-accent/50"
+                        : "border-black/15 hover:scale-110",
+                    )}
+                    style={{ background: color.value }}
+                  />
+                ))}
+                <span className="ml-auto text-[10.5px] tabular-nums text-muted">
+                  {pinNote.length}/400
+                </span>
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPinOpen(false)}
+                  className="btn btn-ghost"
+                >
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Simpan catatan
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
         ) : null}
       </AnimatePresence>
 
@@ -1170,8 +1521,9 @@ export function ReaderView({
                 Kamu sudah sampai di akhir {book.title}.
               </h2>
               <p className="mx-auto mt-3 max-w-[34ch] text-[13.5px] leading-relaxed text-muted">
-                Semua penanda dan stabilo tetap tersimpan. Kamu bisa kembali
-                kapan saja.
+                {book.is_scanned
+                  ? "Semua penanda dan catatan halaman tetap tersimpan. Kamu bisa kembali kapan saja."
+                  : "Semua penanda dan stabilo tetap tersimpan. Kamu bisa kembali kapan saja."}
               </p>
               <div className="mt-7 flex flex-col gap-2 sm:flex-row sm:justify-center">
                 <button

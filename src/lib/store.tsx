@@ -6,25 +6,42 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { seedLibrary } from "./books";
+import { getBook, seedLibrary } from "./books";
 import type {
   AppTheme,
+  BookHighlights,
+  BookProgress,
   Highlight,
-  LibraryData,
+  HighlightType,
+  LibraryState,
   PaperTheme,
+  SyncMeta,
+  SyncSnapshot,
 } from "./types";
+import { clamp } from "./utils";
 
-const APP_THEME_KEY = "velunatica:app-theme";
-const PAPER_THEME_KEY = "velunatica:paper-theme";
-const LIBRARY_KEY = "velunatica:library:v1";
+export const STATE_KEY = "velunatica:state:v1";
+export const SYNC_KEY = "velunatica:sync-key";
+
+const LEGACY_LIBRARY_KEY = "velunatica:library:v1";
+const LEGACY_APP_THEME_KEY = "velunatica:app-theme";
+const LEGACY_PAPER_THEME_KEY = "velunatica:paper-theme";
+
+const SYNC_DEBOUNCE_MS = 1500;
+const MIN_SYNC_KEY_LENGTH = 16;
+
+export type SyncStatus = "local" | "syncing" | "synced" | "error";
 
 type NewHighlight = {
   bookId: string;
-  pageNumber: number;
-  text: string;
+  page: number;
+  type: HighlightType;
+  text?: string;
+  note?: string;
   color: string;
 };
 
@@ -32,138 +49,771 @@ type LibraryContextValue = {
   hydrated: boolean;
   appTheme: AppTheme;
   paperTheme: PaperTheme;
-  progress: Record<string, number>;
+  progress: Record<string, BookProgress>;
   bookmarks: Record<string, number[]>;
   saved: string[];
-  highlights: Highlight[];
+  highlights: BookHighlights;
   toggleAppTheme: () => void;
   setPaperTheme: (theme: PaperTheme) => void;
-  setProgress: (bookId: string, page: number) => void;
+  setProgress: (
+    bookId: string,
+    currentPage: number,
+    totalPages: number,
+  ) => void;
   toggleBookmark: (bookId: string, page: number) => void;
   toggleSaved: (bookId: string) => void;
   addHighlight: (input: NewHighlight) => void;
-  removeHighlight: (id: string) => void;
+  removeHighlight: (bookId: string, id: string) => void;
+  syncStatus: SyncStatus;
+  syncKey: string | null;
+  syncError: string | null;
+  lastSyncedAt: number | null;
+  createSyncKey: () => string | null;
+  connectSync: (key: string) => Promise<boolean>;
+  disconnectSync: () => void;
+  syncNow: () => Promise<void>;
 };
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
-function readLibrary(): LibraryData {
+function isPaperTheme(value: unknown): value is PaperTheme {
+  return value === "original" || value === "sepia" || value === "malam";
+}
+
+function systemAppTheme(): AppTheme {
+  if (typeof window === "undefined") return "dark";
+  return window.matchMedia("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
+}
+
+function emptySyncMeta(): SyncMeta {
+  return {
+    progress: {},
+    bookmarks: {},
+    highlightTombstones: {},
+    bookmarkTombstones: {},
+  };
+}
+
+function newSyncKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  const random = () => Math.random().toString(36).slice(2);
+  return `vlsync_${Date.now().toString(36)}_${random()}${random()}`;
+}
+
+function bookmarkKey(bookId: string, page: number) {
+  return `${bookId}:${page}`;
+}
+
+function highlightKey(bookId: string, id: string) {
+  return `${bookId}:${id}`;
+}
+
+function splitKey(key: string): [string, string] | null {
+  const separator = key.lastIndexOf(":");
+  if (separator < 1) return null;
+  return [key.slice(0, separator), key.slice(separator + 1)];
+}
+
+/* ------------------------- legacy shape migration ------------------------- */
+
+function normalizeProgress(raw: unknown): Record<string, BookProgress> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, BookProgress> = {};
+
+  for (const [bookId, value] of Object.entries(raw)) {
+    const total = getBook(bookId)?.pages.length ?? 0;
+
+    // Old state stored a plain number per book.
+    if (typeof value === "number") {
+      out[bookId] = {
+        currentPage: Math.max(0, value),
+        totalPages: Math.max(total, value, 1),
+      };
+      continue;
+    }
+
+    if (value && typeof value === "object") {
+      const entry = value as Partial<BookProgress>;
+      out[bookId] = {
+        currentPage:
+          typeof entry.currentPage === "number"
+            ? Math.max(0, entry.currentPage)
+            : 0,
+        totalPages:
+          typeof entry.totalPages === "number"
+            ? Math.max(0, entry.totalPages)
+            : Math.max(total, 1),
+        ...(typeof entry.updatedAt === "number"
+          ? { updatedAt: entry.updatedAt }
+          : {}),
+      };
+    }
+  }
+
+  return out;
+}
+
+function normalizeBookmarks(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, number[]> = {};
+
+  for (const [bookId, value] of Object.entries(raw)) {
+    if (!Array.isArray(value)) continue;
+    out[bookId] = [...new Set(value.filter((page) => Number.isFinite(page)))]
+      .map((page) => Math.max(1, Math.round(page as number)))
+      .sort((a, b) => a - b);
+  }
+
+  return out;
+}
+
+function normalizeHighlight(
+  raw: Partial<Highlight> & { bookId?: string; pageNumber?: number },
+): Highlight | null {
+  const page = raw.page ?? raw.pageNumber;
+  if (typeof page !== "number" || !Number.isFinite(page)) return null;
+
+  const type: HighlightType = raw.type === "page_pin" ? "page_pin" : "text";
+
+  return {
+    id:
+      typeof raw.id === "string" && raw.id.length > 0
+        ? raw.id
+        : `hl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    page: Math.max(1, Math.round(page)),
+    type,
+    ...(typeof raw.text === "string" && raw.text.length > 0
+      ? { text: raw.text }
+      : {}),
+    ...(typeof raw.note === "string" && raw.note.length > 0
+      ? { note: raw.note }
+      : {}),
+    color: typeof raw.color === "string" ? raw.color : "#f3dd76",
+    ...(typeof raw.updatedAt === "number"
+      ? { updatedAt: raw.updatedAt }
+      : {}),
+  };
+}
+
+function normalizeHighlights(raw: unknown): BookHighlights {
+  const out: BookHighlights = {};
+
+  // Old state stored a flat array where every highlight carried `bookId`.
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const legacy = item as Partial<Highlight> & {
+        bookId?: string;
+        pageNumber?: number;
+      };
+      if (!legacy.bookId) continue;
+      const highlight = normalizeHighlight(legacy);
+      if (!highlight) continue;
+      (out[legacy.bookId] ??= []).push(highlight);
+    }
+    return out;
+  }
+
+  if (!raw || typeof raw !== "object") return out;
+
+  for (const [bookId, value] of Object.entries(raw)) {
+    if (!Array.isArray(value)) continue;
+    out[bookId] = value
+      .filter((item): item is Partial<Highlight> => Boolean(item))
+      .map((item) => normalizeHighlight({ ...item, bookId }))
+      .filter((item): item is Highlight => Boolean(item));
+  }
+
+  return out;
+}
+
+function normalizeTimestamps(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, number> = {};
+
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      out[key] = value;
+    }
+  }
+
+  return out;
+}
+
+function normalizeSyncMeta(raw: unknown): SyncMeta {
+  const source =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+
+  return {
+    progress: normalizeTimestamps(source.progress),
+    bookmarks: normalizeTimestamps(source.bookmarks),
+    highlightTombstones: normalizeTimestamps(source.highlightTombstones),
+    bookmarkTombstones: normalizeTimestamps(source.bookmarkTombstones),
+  };
+}
+
+function readInitialState(): LibraryState {
+  const fallback: LibraryState = {
+    appTheme: systemAppTheme(),
+    paperTheme: "original",
+    ...seedLibrary,
+    sync: emptySyncMeta(),
+  };
+
   try {
-    const raw = window.localStorage.getItem(LIBRARY_KEY);
-    if (!raw) return seedLibrary;
-    const parsed = JSON.parse(raw) as Partial<LibraryData>;
+    const raw = window.localStorage.getItem(STATE_KEY);
+
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LibraryState>;
+      const sync = normalizeSyncMeta(parsed.sync);
+      const progress = {
+        ...seedLibrary.progress,
+        ...normalizeProgress(parsed.progress),
+      };
+
+      for (const [bookId, timestamp] of Object.entries(sync.progress)) {
+        const entry = progress[bookId];
+        if (entry && !entry.updatedAt) {
+          progress[bookId] = { ...entry, updatedAt: timestamp };
+        }
+      }
+
+      return {
+        appTheme: parsed.appTheme === "light" ? "light" : "dark",
+        paperTheme: isPaperTheme(parsed.paperTheme)
+          ? parsed.paperTheme
+          : "original",
+        progress,
+        bookmarks: {
+          ...seedLibrary.bookmarks,
+          ...normalizeBookmarks(parsed.bookmarks),
+        },
+        saved: Array.isArray(parsed.saved) ? parsed.saved : seedLibrary.saved,
+        highlights: {
+          ...seedLibrary.highlights,
+          ...normalizeHighlights(parsed.highlights),
+        },
+        sync,
+      };
+    }
+
+    // No v1 state yet: migrate the three legacy keys in one pass.
+    const legacyRaw = window.localStorage.getItem(LEGACY_LIBRARY_KEY);
+    const legacy = legacyRaw
+      ? (JSON.parse(legacyRaw) as {
+          progress?: unknown;
+          bookmarks?: unknown;
+          saved?: unknown;
+          highlights?: unknown;
+        })
+      : null;
+
+    const storedApp = window.localStorage.getItem(LEGACY_APP_THEME_KEY);
+    const storedPaper = window.localStorage.getItem(LEGACY_PAPER_THEME_KEY);
+    const migratedHighlights = legacy
+      ? normalizeHighlights(legacy.highlights)
+      : null;
+
     return {
-      progress: { ...seedLibrary.progress, ...(parsed.progress ?? {}) },
-      bookmarks: { ...seedLibrary.bookmarks, ...(parsed.bookmarks ?? {}) },
-      saved: Array.isArray(parsed.saved) ? parsed.saved : seedLibrary.saved,
-      highlights: Array.isArray(parsed.highlights)
-        ? parsed.highlights
-        : seedLibrary.highlights,
+      appTheme:
+        storedApp === "light" || storedApp === "dark"
+          ? storedApp
+          : systemAppTheme(),
+      paperTheme: isPaperTheme(storedPaper) ? storedPaper : "original",
+      progress: legacy
+        ? { ...seedLibrary.progress, ...normalizeProgress(legacy.progress) }
+        : seedLibrary.progress,
+      bookmarks: legacy
+        ? { ...seedLibrary.bookmarks, ...normalizeBookmarks(legacy.bookmarks) }
+        : seedLibrary.bookmarks,
+      saved:
+        legacy && Array.isArray(legacy.saved)
+          ? (legacy.saved as string[])
+          : seedLibrary.saved,
+      highlights:
+        migratedHighlights && Object.keys(migratedHighlights).length > 0
+          ? migratedHighlights
+          : seedLibrary.highlights,
+      sync: emptySyncMeta(),
     };
   } catch {
-    return seedLibrary;
+    return fallback;
   }
 }
 
+/* ------------------------------- sync merge ------------------------------- */
+
+function toSnapshot(state: LibraryState): SyncSnapshot {
+  return {
+    progress: state.progress,
+    bookmarks: state.bookmarks,
+    bookmarkUpdatedAt: state.sync?.bookmarks ?? {},
+    bookmarkTombstones: state.sync?.bookmarkTombstones ?? {},
+    highlights: state.highlights,
+    highlightTombstones: state.sync?.highlightTombstones ?? {},
+  };
+}
+
+function mergeLibraryState(
+  local: LibraryState,
+  remote: SyncSnapshot | null | undefined,
+): LibraryState {
+  if (!remote || typeof remote !== "object") return local;
+
+  const localSync = local.sync ?? emptySyncMeta();
+
+  /* ------------------------------- progress ------------------------------- */
+  const progress: Record<string, BookProgress> = { ...local.progress };
+  const progressMeta: Record<string, number> = { ...localSync.progress };
+
+  for (const [bookId, entry] of Object.entries(
+    normalizeProgress(remote.progress),
+  )) {
+    const localEntry = progress[bookId];
+    const remoteTs = entry.updatedAt ?? remote.progress[bookId]?.updatedAt ?? 0;
+    const localTs =
+      localEntry?.updatedAt ?? progressMeta[bookId] ?? 0;
+
+    if (!localEntry || remoteTs > localTs) {
+      progress[bookId] = entry;
+      if (remoteTs > 0) progressMeta[bookId] = remoteTs;
+    }
+  }
+
+  for (const [bookId, entry] of Object.entries(progress)) {
+    if (entry.updatedAt && !progressMeta[bookId]) {
+      progressMeta[bookId] = entry.updatedAt;
+    }
+  }
+
+  /* ------------------------------- bookmarks ------------------------------ */
+  type Candidate = { ts: number; present: boolean };
+  const bookmarkMap = new Map<string, Candidate>();
+
+  const considerBookmark = (key: string, ts: number, present: boolean) => {
+    const existing = bookmarkMap.get(key);
+    if (
+      !existing ||
+      ts > existing.ts ||
+      (ts === existing.ts && present && !existing.present)
+    ) {
+      bookmarkMap.set(key, { ts, present });
+    }
+  };
+
+  for (const [bookId, pages] of Object.entries(
+    normalizeBookmarks(local.bookmarks),
+  )) {
+    for (const page of pages) {
+      const key = bookmarkKey(bookId, page);
+      considerBookmark(key, localSync.bookmarks[key] ?? 0, true);
+    }
+  }
+  for (const [key, ts] of Object.entries(localSync.bookmarkTombstones)) {
+    considerBookmark(key, ts, false);
+  }
+
+  const remoteBookmarks = normalizeBookmarks(remote.bookmarks);
+  const remoteBookmarkUpdatedAt = normalizeTimestamps(
+    remote.bookmarkUpdatedAt,
+  );
+  const remoteBookmarkTombstones = normalizeTimestamps(
+    remote.bookmarkTombstones,
+  );
+
+  for (const [bookId, pages] of Object.entries(remoteBookmarks)) {
+    for (const page of pages) {
+      const key = bookmarkKey(bookId, page);
+      considerBookmark(key, remoteBookmarkUpdatedAt[key] ?? 0, true);
+    }
+  }
+  for (const [key, ts] of Object.entries(remoteBookmarkTombstones)) {
+    considerBookmark(key, ts, false);
+  }
+
+  const bookmarks: Record<string, number[]> = {};
+  const bookmarkMeta: Record<string, number> = {};
+  const bookmarkTombstones: Record<string, number> = {};
+
+  for (const [key, candidate] of bookmarkMap) {
+    const parts = splitKey(key);
+    if (!parts) continue;
+    const [bookId, rawPage] = parts;
+    const page = Number(rawPage);
+    if (!Number.isFinite(page)) continue;
+
+    if (candidate.present) {
+      (bookmarks[bookId] ??= []).push(page);
+      if (candidate.ts > 0) bookmarkMeta[key] = candidate.ts;
+    } else if (candidate.ts > 0) {
+      bookmarkTombstones[key] = candidate.ts;
+    }
+  }
+
+  for (const pages of Object.values(bookmarks)) {
+    pages.sort((a, b) => a - b);
+  }
+
+  /* ------------------------------- highlights ------------------------------ */
+  type HighlightCandidate = { ts: number; record: Highlight | null };
+  const highlightMap = new Map<string, HighlightCandidate>();
+
+  const considerHighlight = (
+    key: string,
+    ts: number,
+    record: Highlight | null,
+  ) => {
+    const existing = highlightMap.get(key);
+    if (
+      !existing ||
+      ts > existing.ts ||
+      (ts === existing.ts && record && !existing.record)
+    ) {
+      highlightMap.set(key, { ts, record });
+    }
+  };
+
+  for (const [bookId, items] of Object.entries(
+    normalizeHighlights(local.highlights),
+  )) {
+    for (const item of items) {
+      considerHighlight(
+        highlightKey(bookId, item.id),
+        item.updatedAt ?? 0,
+        item,
+      );
+    }
+  }
+  for (const [key, ts] of Object.entries(localSync.highlightTombstones)) {
+    considerHighlight(key, ts, null);
+  }
+
+  const remoteHighlights = normalizeHighlights(remote.highlights);
+  const remoteHighlightTombstones = normalizeTimestamps(
+    remote.highlightTombstones,
+  );
+
+  for (const [bookId, items] of Object.entries(remoteHighlights)) {
+    for (const item of items) {
+      considerHighlight(
+        highlightKey(bookId, item.id),
+        item.updatedAt ?? 0,
+        item,
+      );
+    }
+  }
+  for (const [key, ts] of Object.entries(remoteHighlightTombstones)) {
+    considerHighlight(key, ts, null);
+  }
+
+  const highlights: BookHighlights = {};
+  const highlightTombstones: Record<string, number> = {};
+
+  for (const [key, candidate] of highlightMap) {
+    const parts = splitKey(key);
+    if (!parts) continue;
+    const [bookId] = parts;
+
+    if (candidate.record) {
+      (highlights[bookId] ??= []).push(candidate.record);
+    } else if (candidate.ts > 0) {
+      highlightTombstones[key] = candidate.ts;
+    }
+  }
+
+  for (const items of Object.values(highlights)) {
+    items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }
+
+  return {
+    ...local,
+    progress,
+    bookmarks,
+    highlights,
+    sync: {
+      progress: progressMeta,
+      bookmarks: bookmarkMeta,
+      highlightTombstones,
+      bookmarkTombstones,
+    },
+  };
+}
+
+/* -------------------------------- provider -------------------------------- */
+
 export function LibraryProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
-  const [appTheme, setAppTheme] = useState<AppTheme>("dark");
-  const [paperTheme, setPaperThemeState] = useState<PaperTheme>("original");
-  const [data, setData] = useState<LibraryData>(seedLibrary);
+  const [state, setState] = useState<LibraryState>(() => ({
+    appTheme: "dark",
+    paperTheme: "original",
+    ...seedLibrary,
+    sync: emptySyncMeta(),
+  }));
+
+  const [syncKey, setSyncKeyState] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const stateRef = useRef(state);
+  const versionRef = useRef(0);
+  const pushingRef = useRef(false);
+  const pendingPushRef = useRef(false);
+  const bootstrappedRef = useRef(false);
+  const [pushNonce, setPushNonce] = useState(0);
 
   /* eslint-disable react-hooks/set-state-in-effect -- hydration reads localStorage after mount */
   useEffect(() => {
-    try {
-      const storedApp = window.localStorage.getItem(APP_THEME_KEY);
-      const prefersLight = window.matchMedia(
-        "(prefers-color-scheme: light)",
-      ).matches;
-      setAppTheme(
-        storedApp === "light" || storedApp === "dark"
-          ? storedApp
-          : prefersLight
-            ? "light"
-            : "dark",
-      );
-
-      const storedPaper = window.localStorage.getItem(PAPER_THEME_KEY);
-      if (
-        storedPaper === "original" ||
-        storedPaper === "sepia" ||
-        storedPaper === "malam"
-      ) {
-        setPaperThemeState(storedPaper);
-      }
-
-      setData(readLibrary());
-    } catch {
-      // Private mode or blocked storage: keep the seeded demo library.
-    }
+    setState(readInitialState());
     setHydrated(true);
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
-    if (!hydrated) return;
-    document.documentElement.dataset.theme = appTheme;
-    try {
-      window.localStorage.setItem(APP_THEME_KEY, appTheme);
-    } catch {
-      // Ignore storage failures.
-    }
-  }, [appTheme, hydrated]);
+    stateRef.current = state;
+  }, [state]);
 
   useEffect(() => {
     if (!hydrated) return;
+    document.documentElement.dataset.theme = state.appTheme;
     try {
-      window.localStorage.setItem(PAPER_THEME_KEY, paperTheme);
+      window.localStorage.setItem(STATE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore storage failures.
+      // Private mode or blocked storage: keep the in-memory state.
     }
-  }, [paperTheme, hydrated]);
+  }, [state, hydrated]);
+
+  const pullFromServer = useCallback(async (key: string) => {
+    setSyncStatus("syncing");
+    try {
+      const response = await fetch("/api/sync", {
+        method: "GET",
+        headers: { "x-sync-key": key },
+        cache: "no-store",
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        version?: number;
+        state?: SyncSnapshot | null;
+      } | null;
+
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error ?? "Gagal mengambil data sinkron");
+      }
+
+      versionRef.current = Number(data.version ?? 0);
+      if (data.state) {
+        setState((current) => mergeLibraryState(current, data.state));
+      }
+      setLastSyncedAt(Date.now());
+      setSyncError(null);
+      setSyncStatus("synced");
+      return true;
+    } catch (error) {
+      setSyncStatus("error");
+      setSyncError(
+        error instanceof Error ? error.message : "Gagal sinkron",
+      );
+      return false;
+    }
+  }, []);
+
+  const pushSnapshot = useCallback(async (key: string) => {
+    if (pushingRef.current) {
+      pendingPushRef.current = true;
+      return false;
+    }
+    pushingRef.current = true;
+    setSyncStatus("syncing");
+
+    try {
+      let snapshot = toSnapshot(stateRef.current);
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const response = await fetch("/api/sync", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-sync-key": key,
+          },
+          body: JSON.stringify({
+            state: snapshot,
+            expectedVersion: versionRef.current,
+          }),
+        });
+        const data = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          version?: number;
+          state?: SyncSnapshot | null;
+        } | null;
+
+        if (data?.ok) {
+          versionRef.current = Number(data.version ?? versionRef.current);
+          setLastSyncedAt(Date.now());
+          setSyncError(null);
+          setSyncStatus("synced");
+          return true;
+        }
+
+        if (data?.error === "conflict") {
+          versionRef.current = Number(data.version ?? versionRef.current);
+          const merged = mergeLibraryState(
+            stateRef.current,
+            data.state ?? null,
+          );
+          stateRef.current = merged;
+          setState(merged);
+          snapshot = toSnapshot(merged);
+          continue;
+        }
+
+        throw new Error(data?.error ?? "Gagal menyimpan data sinkron");
+      }
+
+      setSyncStatus("error");
+      setSyncError("Terlalu banyak konflik. Coba lagi sebentar.");
+      return false;
+    } catch (error) {
+      setSyncStatus("error");
+      setSyncError(
+        error instanceof Error ? error.message : "Gagal sinkron",
+      );
+      return false;
+    } finally {
+      pushingRef.current = false;
+      if (pendingPushRef.current) {
+        pendingPushRef.current = false;
+        window.setTimeout(() => setPushNonce((value) => value + 1), 250);
+      }
+    }
+  }, []);
+
+  const syncSnapshot = useMemo<SyncSnapshot>(
+    () => ({
+      progress: state.progress,
+      bookmarks: state.bookmarks,
+      highlights: state.highlights,
+      bookmarkUpdatedAt: state.sync?.bookmarks ?? {},
+      bookmarkTombstones: state.sync?.bookmarkTombstones ?? {},
+      highlightTombstones: state.sync?.highlightTombstones ?? {},
+    }),
+    [state.progress, state.bookmarks, state.highlights, state.sync],
+  );
+
+  /* eslint-disable react-hooks/set-state-in-effect -- sync bootstrap reads localStorage after mount */
+  useEffect(() => {
+    if (!hydrated || bootstrappedRef.current) return;
+    bootstrappedRef.current = true;
+
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(SYNC_KEY);
+    } catch {
+      stored = null;
+    }
+
+    if (stored && stored.length >= MIN_SYNC_KEY_LENGTH) {
+      setSyncKeyState(stored);
+      void pullFromServer(stored);
+    }
+  }, [hydrated, pullFromServer]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(LIBRARY_KEY, JSON.stringify(data));
-    } catch {
-      // Ignore storage failures.
-    }
-  }, [data, hydrated]);
+    if (!hydrated || !syncKey) return;
+    const timer = window.setTimeout(() => {
+      void pushSnapshot(syncKey);
+    }, SYNC_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [syncSnapshot, hydrated, syncKey, pushSnapshot, pushNonce]);
 
   const toggleAppTheme = useCallback(() => {
-    setAppTheme((current) => (current === "dark" ? "light" : "dark"));
-  }, []);
-
-  const setPaperTheme = useCallback((theme: PaperTheme) => {
-    setPaperThemeState(theme);
-  }, []);
-
-  const setProgress = useCallback((bookId: string, page: number) => {
-    setData((current) => ({
+    setState((current) => ({
       ...current,
-      progress: {
-        ...current.progress,
-        [bookId]: Math.max(current.progress[bookId] ?? 0, page),
-      },
+      appTheme: current.appTheme === "dark" ? "light" : "dark",
     }));
   }, []);
 
+  const setPaperTheme = useCallback((theme: PaperTheme) => {
+    setState((current) => ({ ...current, paperTheme: theme }));
+  }, []);
+
+  const setProgress = useCallback(
+    (bookId: string, currentPage: number, totalPages: number) => {
+      const timestamp = Date.now();
+      setState((current) => {
+        const total = Math.max(1, Math.round(totalPages));
+        const page = clamp(Math.round(currentPage), 0, total);
+
+        // Always refresh `updatedAt`, even when the page itself did not
+        // change. Opening a book again should move it to the top of
+        // "Sedang dibaca" locally first; the debounced sync then pushes the
+        // same timestamp to the database.
+        return {
+          ...current,
+          progress: {
+            ...current.progress,
+            [bookId]: {
+              currentPage: page,
+              totalPages: total,
+              updatedAt: timestamp,
+            },
+          },
+          sync: {
+            ...(current.sync ?? emptySyncMeta()),
+            progress: {
+              ...(current.sync?.progress ?? {}),
+              [bookId]: timestamp,
+            },
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const toggleBookmark = useCallback((bookId: string, page: number) => {
-    setData((current) => {
+    const timestamp = Date.now();
+    setState((current) => {
+      const sync = current.sync ?? emptySyncMeta();
+      const key = bookmarkKey(bookId, page);
       const pages = current.bookmarks[bookId] ?? [];
-      const nextPages = pages.includes(page)
+      const present = pages.includes(page);
+      const nextPages = present
         ? pages.filter((value) => value !== page)
         : [...pages, page].sort((a, b) => a - b);
+
+      const bookmarkMeta = { ...sync.bookmarks };
+      const tombstones = { ...sync.bookmarkTombstones };
+
+      if (present) {
+        delete bookmarkMeta[key];
+        tombstones[key] = timestamp;
+      } else {
+        bookmarkMeta[key] = timestamp;
+        delete tombstones[key];
+      }
+
       return {
         ...current,
         bookmarks: { ...current.bookmarks, [bookId]: nextPages },
+        sync: {
+          ...sync,
+          bookmarks: bookmarkMeta,
+          bookmarkTombstones: tombstones,
+        },
       };
     });
   }, []);
 
   const toggleSaved = useCallback((bookId: string) => {
-    setData((current) => ({
+    setState((current) => ({
       ...current,
       saved: current.saved.includes(bookId)
         ? current.saved.filter((value) => value !== bookId)
@@ -172,35 +822,122 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addHighlight = useCallback((input: NewHighlight) => {
-    setData((current) => ({
+    const timestamp = Date.now();
+    const highlight: Highlight = {
+      id: `hl_${timestamp.toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      page: input.page,
+      type: input.type,
+      color: input.color,
+      updatedAt: timestamp,
+      ...(input.text ? { text: input.text } : {}),
+      ...(input.note ? { note: input.note } : {}),
+    };
+
+    setState((current) => ({
       ...current,
-      highlights: [
-        {
-          id: `hl_${Date.now().toString(36)}`,
-          createdAt: new Date().toISOString(),
-          ...input,
-        },
+      highlights: {
         ...current.highlights,
-      ],
+        [input.bookId]: [
+          highlight,
+          ...(current.highlights[input.bookId] ?? []),
+        ],
+      },
     }));
   }, []);
 
-  const removeHighlight = useCallback((id: string) => {
-    setData((current) => ({
-      ...current,
-      highlights: current.highlights.filter((item) => item.id !== id),
-    }));
+  const removeHighlight = useCallback((bookId: string, id: string) => {
+    const timestamp = Date.now();
+    setState((current) => {
+      const existing = current.highlights[bookId] ?? [];
+      if (!existing.some((item) => item.id === id)) return current;
+
+      const sync = current.sync ?? emptySyncMeta();
+      return {
+        ...current,
+        highlights: {
+          ...current.highlights,
+          [bookId]: existing.filter((item) => item.id !== id),
+        },
+        sync: {
+          ...sync,
+          highlightTombstones: {
+            ...sync.highlightTombstones,
+            [highlightKey(bookId, id)]: timestamp,
+          },
+        },
+      };
+    });
   }, []);
+
+  const createSyncKey = useCallback((): string | null => {
+    if (!hydrated) return null;
+    const key = newSyncKey();
+    try {
+      window.localStorage.setItem(SYNC_KEY, key);
+    } catch {
+      // Ignore storage errors; the key still lives in memory.
+    }
+    versionRef.current = 0;
+    setSyncKeyState(key);
+    setSyncError(null);
+    setSyncStatus("syncing");
+    void pushSnapshot(key);
+    return key;
+  }, [hydrated, pushSnapshot]);
+
+  const connectSync = useCallback(
+    async (raw: string) => {
+      const key = raw.trim();
+      if (key.length < MIN_SYNC_KEY_LENGTH) {
+        setSyncStatus("error");
+        setSyncError(
+          `Kunci sinkron minimal ${MIN_SYNC_KEY_LENGTH} karakter.`,
+        );
+        return false;
+      }
+
+      try {
+        window.localStorage.setItem(SYNC_KEY, key);
+      } catch {
+        // Ignore storage errors.
+      }
+
+      versionRef.current = 0;
+      setSyncKeyState(key);
+      return pullFromServer(key);
+    },
+    [pullFromServer],
+  );
+
+  const disconnectSync = useCallback(() => {
+    try {
+      window.localStorage.removeItem(SYNC_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+    versionRef.current = 0;
+    setSyncKeyState(null);
+    setSyncStatus("local");
+    setSyncError(null);
+    setLastSyncedAt(null);
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    if (!syncKey) return;
+    // Pulling merges the server state locally; the debounced push then sends
+    // the merged result back with the fresh version.
+    await pullFromServer(syncKey);
+  }, [syncKey, pullFromServer]);
 
   const value = useMemo<LibraryContextValue>(
     () => ({
       hydrated,
-      appTheme,
-      paperTheme,
-      progress: data.progress,
-      bookmarks: data.bookmarks,
-      saved: data.saved,
-      highlights: data.highlights,
+      appTheme: state.appTheme,
+      paperTheme: state.paperTheme,
+      progress: state.progress,
+      bookmarks: state.bookmarks,
+      saved: state.saved,
+      highlights: state.highlights,
       toggleAppTheme,
       setPaperTheme,
       setProgress,
@@ -208,12 +945,23 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       toggleSaved,
       addHighlight,
       removeHighlight,
+      syncStatus,
+      syncKey,
+      syncError,
+      lastSyncedAt,
+      createSyncKey,
+      connectSync,
+      disconnectSync,
+      syncNow,
     }),
     [
       hydrated,
-      appTheme,
-      paperTheme,
-      data,
+      state.appTheme,
+      state.paperTheme,
+      state.progress,
+      state.bookmarks,
+      state.saved,
+      state.highlights,
       toggleAppTheme,
       setPaperTheme,
       setProgress,
@@ -221,6 +969,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       toggleSaved,
       addHighlight,
       removeHighlight,
+      syncStatus,
+      syncKey,
+      syncError,
+      lastSyncedAt,
+      createSyncKey,
+      connectSync,
+      disconnectSync,
+      syncNow,
     ],
   );
 

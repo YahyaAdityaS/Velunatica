@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,13 +13,27 @@ import {
   ArrowCounterClockwise,
   Trash,
 } from "@phosphor-icons/react";
-import { books } from "@/lib/books";
+import { useCatalog } from "@/components/catalog-provider";
+import { pageLabel } from "@/lib/books";
 import { useLibrary } from "@/lib/store";
-import { percent } from "@/lib/utils";
+import { clamp, percent } from "@/lib/utils";
 import type { Book } from "@/lib/types";
 import { Book3D } from "@/components/book-3d";
+import { PagePreview } from "@/components/book/page-preview";
 
 type TabId = "ringkasan" | "penanda" | "stabilo";
+
+const POINTER_QUERY = "(hover: hover) and (pointer: fine)";
+
+function subscribePointerFine(callback: () => void) {
+  const query = window.matchMedia(POINTER_QUERY);
+  query.addEventListener("change", callback);
+  return () => query.removeEventListener("change", callback);
+}
+
+function pointerFineSnapshot() {
+  return window.matchMedia(POINTER_QUERY).matches;
+}
 
 const tabs: { id: TabId; label: string }[] = [
   { id: "ringkasan", label: "Ringkasan" },
@@ -35,6 +49,10 @@ function readingMinutes(book: Book) {
       (page.epigraph ? page.epigraph.split(/\s+/).length : 0),
     0,
   );
+  if (words === 0) {
+    // Scanned PDFs have no text layer: estimate from the page count instead.
+    return Math.max(1, Math.round(book.pages.length * 0.6));
+  }
   return Math.max(1, Math.round(words / 180));
 }
 
@@ -45,6 +63,7 @@ export function BookDetailView({
   book: Book;
   initialTab: TabId;
 }) {
+  const { books } = useCatalog();
   const {
     progress,
     bookmarks,
@@ -54,28 +73,56 @@ export function BookDetailView({
     removeHighlight,
   } = useLibrary();
   const [tab, setTab] = useState<TabId>(initialTab);
+  const [previewPage, setPreviewPage] = useState<number | null>(null);
+  const pointerFine = useSyncExternalStore(
+    subscribePointerFine,
+    pointerFineSnapshot,
+    () => false,
+  );
 
   const total = book.pages.length;
-  const page = progress[book.id] ?? 0;
-  const pct = percent(page, total);
-  const finished = page >= total;
+  const entry = progress[book.id];
+  const totalPages = Math.max(entry?.totalPages ?? total, 1);
+  const page = clamp(entry?.currentPage ?? 0, 0, totalPages);
+  const pct = percent(page, totalPages);
+  const finished = page >= totalPages;
   const bookBookmarks = bookmarks[book.id] ?? [];
-  const bookHighlights = highlights.filter(
-    (highlight) => highlight.bookId === book.id,
-  );
-  const chapters = book.pages
+  const bookHighlights = highlights[book.id] ?? [];
+  const derivedChapters = book.pages
     .map((item, index) => ({ ...item, index }))
-    .filter((item) => item.chapterTitle);
+    .filter((item) => item.chapterTitle)
+    .map((item) => ({
+      key: `page-${item.index}`,
+      label: item.chapter ?? "",
+      title: item.chapterTitle ?? "",
+      pdfPage: item.index + 1,
+    }));
+  const chapterItems =
+    book.toc.length > 0
+      ? book.toc.map((item, index) => ({
+          key: `toc-${index}-${item.pdf_page}`,
+          label: "",
+          title: item.title,
+          pdfPage: item.pdf_page,
+        }))
+      : derivedChapters;
+  const chapterCount = book.toc.length || derivedChapters.length;
   const firstEpigraph = book.pages.find((item) => item.epigraph)?.epigraph;
+  const openingLead = firstEpigraph ? `“${firstEpigraph}”` : book.synopsis;
+  const firstParagraph = book.pages[0]?.paragraphs[0]?.trim() ?? "";
+  // Scanned books have empty paragraphs and used to fall back to the synopsis,
+  // which duplicated the lead right above it. Only render a real opening line.
+  const openingParagraph =
+    firstParagraph && firstParagraph !== openingLead ? firstParagraph : null;
+  const previewTarget = previewPage ?? bookBookmarks[0] ?? null;
   const isSaved = saved.includes(book.id);
   const related = books.filter((item) => item.id !== book.id).slice(0, 4);
 
-  const primaryHref =
-    page >= total
-      ? `/baca/${book.id}?page=1`
-      : page > 0
-        ? `/baca/${book.id}`
-        : `/baca/${book.id}?page=1`;
+  const primaryHref = finished
+    ? `/baca/${book.id}?page=1`
+    : page > 0
+      ? `/baca/${book.id}`
+      : `/baca/${book.id}?page=1`;
   const primaryLabel = finished
     ? "Baca Ulang"
     : page > 0
@@ -108,7 +155,7 @@ export function BookDetailView({
               yaw={-22}
               pitch={3.5}
               depthExtra={10}
-              progress={page / total}
+              progress={page / totalPages}
             />
           </div>
         </div>
@@ -140,7 +187,7 @@ export function BookDetailView({
               <span className="text-muted">
                 {page > 0 ? (
                   <>
-                    Kamu berhenti di halaman{" "}
+                    Kamu berhenti di halaman —{" "}
                     <span className="font-semibold text-fg">{page}</span>
                   </>
                 ) : (
@@ -197,7 +244,7 @@ export function BookDetailView({
           <div className="mt-10 grid max-w-[440px] grid-cols-3 gap-6 border-t border-line pt-6">
             {[
               { label: "Halaman", value: total },
-              { label: "Bab", value: chapters.length },
+              { label: "Bab", value: chapterCount },
               { label: "Estimasi", value: `${readingMinutes(book)} mnt` },
             ].map((stat) => (
               <div key={stat.label}>
@@ -271,13 +318,13 @@ export function BookDetailView({
                       Pembuka
                     </p>
                     <p className="mt-4 max-w-[30ch] font-serif text-[clamp(1.4rem,2.3vw,1.9rem)] leading-[1.4] tracking-[-0.01em] text-fg">
-                      {firstEpigraph
-                        ? `“${firstEpigraph}”`
-                        : book.synopsis}
+                      {openingLead}
                     </p>
-                    <p className="mt-5 max-w-[52ch] text-[14.5px] leading-[1.75] text-muted">
-                      {book.pages[0].paragraphs[0]}
-                    </p>
+                    {openingParagraph ? (
+                      <p className="mt-5 max-w-[52ch] text-[14.5px] leading-[1.75] text-muted">
+                        {openingParagraph}
+                      </p>
+                    ) : null}
                     <Link
                       href={`/baca/${book.id}?page=1`}
                       className="group mt-6 inline-flex items-center gap-2 text-[13px] font-medium text-fg"
@@ -295,81 +342,133 @@ export function BookDetailView({
                       Daftar bab
                     </p>
                     <ol className="mt-4">
-                      {chapters.map((chapter) => (
-                        <li key={chapter.index}>
+                      {chapterItems.map((chapter) => (
+                        <li key={chapter.key}>
                           <Link
-                            href={`/baca/${book.id}?page=${chapter.index + 1}`}
+                            href={`/baca/${book.id}?page=${chapter.pdfPage}`}
                             className="group flex items-baseline justify-between gap-4 border-b border-line py-3.5 transition-colors hover:border-line-strong"
                           >
                             <span className="flex items-baseline gap-3">
-                              <span className="w-12 text-[11px] uppercase tracking-[0.12em] text-muted">
-                                {chapter.chapter}
-                              </span>
+                              {chapter.label ? (
+                                <span className="w-12 shrink-0 text-[11px] uppercase tracking-[0.12em] text-muted">
+                                  {chapter.label}
+                                </span>
+                              ) : null}
                               <span className="font-serif text-[16px] text-fg">
-                                {chapter.chapterTitle}
+                                {chapter.title}
                               </span>
                             </span>
-                            <span className="flex items-center gap-2 text-[11px] tabular-nums text-muted">
-                              Hlm. {chapter.index + 1}
+                            <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted">
+                              {pageLabel(chapter.pdfPage, book.page_offset)}
                               <ArrowRight size={12} />
                             </span>
                           </Link>
                         </li>
                       ))}
                     </ol>
+                    {book.toc.length === 0 ? (
+                      <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
+                        Daftar isi belum tersedia untuk buku ini.
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
 
               {tab === "penanda" ? (
-                <div>
-                  {bookBookmarks.length === 0 ? (
-                    <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
-                      <p className="font-display text-lg">Belum ada penanda</p>
-                      <p className="mx-auto mt-2 max-w-[40ch] text-sm text-muted">
-                        Saat membaca, tekan ikon penanda di bilah bawah untuk
-                        menyimpan halaman.
-                      </p>
-                      <Link
-                        href={`/baca/${book.id}`}
-                        className="btn btn-ghost mt-5"
-                      >
-                        Buka buku
-                      </Link>
+                bookBookmarks.length === 0 ? (
+                  <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
+                    <p className="font-display text-lg">Belum ada penanda</p>
+                    <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
+                      Saat membaca, tekan ikon penanda di bilah bawah untuk
+                      menyimpan halaman.
+                    </p>
+                    <Link href={`/baca/${book.id}`} className="btn btn-ghost mt-5">
+                      Buka buku
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-12">
+                    <div className="min-w-0">
+                      <ul className="space-y-2">
+                        {bookBookmarks.map((pageNumber) => {
+                          const pageData = book.pages[pageNumber - 1];
+                          const preview =
+                            pageData?.paragraphs.find(
+                              (text) => text.trim().length > 0,
+                            ) ??
+                            (book.is_scanned ? "Halaman hasil pindai." : "");
+                          const active =
+                            pointerFine && previewTarget === pageNumber;
+                          return (
+                            <li key={pageNumber}>
+                              <Link
+                                href={`/baca/${book.id}?page=${pageNumber}`}
+                                onMouseEnter={() => setPreviewPage(pageNumber)}
+                                onFocus={() => setPreviewPage(pageNumber)}
+                                className={`group flex items-start gap-4 rounded-[16px] border px-4 py-3.5 transition-colors ${
+                                  active
+                                    ? "border-line-strong bg-surface-2/70"
+                                    : "border-line hover:border-line-strong hover:bg-surface-2/40"
+                                }`}
+                              >
+                                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+                                  <BookmarkSimple size={15} weight="fill" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="text-[12px] font-semibold tabular-nums text-fg">
+                                    {pageLabel(pageNumber, book.page_offset)}
+                                  </span>
+                                  <span className="mt-1 line-clamp-2 block text-[13.5px] leading-relaxed text-muted">
+                                    {preview}
+                                  </span>
+                                </span>
+                                <span className="mt-1 flex shrink-0 items-center gap-1 text-[11.5px] text-muted transition-colors group-hover:text-fg">
+                                  Buka
+                                  <ArrowRight size={12} />
+                                </span>
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                  ) : (
-                    <ul className="max-w-[780px]">
-                      {bookBookmarks.map((pageNumber) => {
-                        const pageData = book.pages[pageNumber - 1];
-                        const preview = pageData?.paragraphs[0] ?? "";
-                        return (
-                          <li key={pageNumber}>
-                            <Link
-                              href={`/baca/${book.id}?page=${pageNumber}`}
-                              className="group flex items-start gap-4 border-b border-line py-4"
-                            >
-                              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                                <BookmarkSimple size={15} weight="fill" />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="text-[12px] font-semibold tabular-nums text-fg">
-                                  Halaman {pageNumber}
-                                </span>
-                                <span className="mt-1 line-clamp-2 block text-[13.5px] leading-relaxed text-muted">
-                                  {preview}
-                                </span>
-                              </span>
-                              <span className="mt-1 flex shrink-0 items-center gap-1 text-[11.5px] text-muted transition-colors group-hover:text-fg">
-                                Buka
-                                <ArrowRight size={12} />
-                              </span>
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
+
+                    {pointerFine ? (
+                    <aside
+                      className="hidden lg:block"
+                      aria-label="Pratinjau halaman penanda"
+                    >
+                      <div className="sticky top-28">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
+                            Pratinjau
+                          </p>
+                          {previewTarget ? (
+                            <p className="text-[11.5px] tabular-nums text-muted">
+                              {pageLabel(previewTarget, book.page_offset)}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="mt-3">
+                          {previewTarget ? (
+                            <PagePreview book={book} pageNumber={previewTarget} />
+                          ) : null}
+                        </div>
+                        {previewTarget ? (
+                          <Link
+                            href={`/baca/${book.id}?page=${previewTarget}`}
+                            className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-medium text-fg transition-colors hover:text-accent"
+                          >
+                            Buka halaman
+                            <ArrowRight size={12} />
+                          </Link>
+                        ) : null}
+                      </div>
+                    </aside>
+                    ) : null}
+                  </div>
+                )
               ) : null}
 
               {tab === "stabilo" ? (
@@ -377,11 +476,12 @@ export function BookDetailView({
                   {bookHighlights.length === 0 ? (
                     <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
                       <p className="font-display text-lg">
-                        Belum ada stabilo
+                        Belum ada catatan
                       </p>
                       <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
-                        Pilih teks di halaman baca, lalu tentukan warna. Semua
-                        stabilo akan muncul di sini.
+                        {book.is_scanned
+                          ? "Tandai halaman pada buku pindai untuk menyimpan catatan singkat. Semua catatan akan muncul di sini."
+                          : "Pilih teks di halaman baca, lalu tentukan warna. Semua stabilo akan muncul di sini."}
                       </p>
                       <Link
                         href={`/baca/${book.id}`}
@@ -393,39 +493,63 @@ export function BookDetailView({
                     </div>
                   ) : (
                     <ul className="grid gap-4 md:grid-cols-2">
-                      {bookHighlights.map((highlight) => (
-                        <li
-                          key={highlight.id}
-                          className="group relative flex gap-4 rounded-[20px] border border-line bg-surface p-5"
-                        >
-                          <span
-                            aria-hidden
-                            className="w-[3px] shrink-0 self-stretch rounded-full"
-                            style={{ backgroundColor: highlight.color }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-serif text-[17px] leading-[1.5] text-fg">
-                              &ldquo;{highlight.text}&rdquo;
-                            </p>
-                            <div className="mt-3 flex items-center justify-between gap-3">
-                              <Link
-                                href={`/baca/${book.id}?page=${highlight.pageNumber}`}
-                                className="text-[11.5px] text-muted transition-colors hover:text-fg"
+                      {bookHighlights.map((highlight) => {
+                        const isPin = highlight.type === "page_pin";
+                        return (
+                          <li
+                            key={highlight.id}
+                            className="group relative flex gap-4 rounded-[20px] border border-line bg-surface p-5"
+                          >
+                            <span
+                              aria-hidden
+                              className="w-[3px] shrink-0 self-stretch rounded-full"
+                              style={{ backgroundColor: highlight.color }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={
+                                  isPin
+                                    ? "text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent"
+                                    : "text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted"
+                                }
                               >
-                                Halaman {highlight.pageNumber}
-                              </Link>
-                              <button
-                                type="button"
-                                onClick={() => removeHighlight(highlight.id)}
-                                className="icon-btn size-7 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                                aria-label={`Hapus stabilo di halaman ${highlight.pageNumber}`}
+                                {isPin ? "Catatan halaman" : "Stabilo"}
+                              </p>
+                              <p
+                                className={
+                                  isPin
+                                    ? "mt-2 text-[14px] leading-[1.6] text-fg"
+                                    : "mt-2 font-serif text-[17px] leading-[1.5] text-fg"
+                                }
                               >
-                                <Trash size={13} />
-                              </button>
+                                {isPin
+                                  ? highlight.note || "Tanpa catatan."
+                                  : `“${highlight.text}”`}
+                              </p>
+                              <div className="mt-3 flex items-center justify-between gap-3">
+                                <Link
+                                  href={`/baca/${book.id}?page=${highlight.page}`}
+                                  className="text-[11.5px] text-muted transition-colors hover:text-fg"
+                                >
+                                  {pageLabel(highlight.page, book.page_offset)}
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    removeHighlight(book.id, highlight.id)
+                                  }
+                                  className="icon-btn size-7 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                  aria-label={`Hapus ${
+                                    isPin ? "catatan" : "stabilo"
+                                  } di halaman ${highlight.page}`}
+                                >
+                                  <Trash size={13} />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        </li>
-                      ))}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
@@ -453,17 +577,19 @@ export function BookDetailView({
         </div>
         <div className="mt-8 grid grid-cols-2 gap-x-5 gap-y-10 sm:grid-cols-4 sm:gap-x-7">
           {related.map((item) => {
-            const itemPage = progress[item.id] ?? 0;
+            const itemEntry = progress[item.id];
+            const itemPage = itemEntry?.currentPage ?? 0;
+            const itemTotal = Math.max(
+              itemEntry?.totalPages ?? item.pages.length,
+              1,
+            );
             return (
               <Link
                 key={item.id}
                 href={`/buku/${item.id}`}
                 className="group block"
               >
-                <Book3D
-                  book={item}
-                  progress={itemPage / item.pages.length}
-                />
+                <Book3D book={item} progress={itemPage / itemTotal} />
                 <h3 className="mt-4 truncate font-display text-[15.5px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
                   {item.title}
                 </h3>

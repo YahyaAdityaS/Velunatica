@@ -2,20 +2,50 @@
 
 import Link from "next/link";
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
+import { useMemo } from "react";
 import { ArrowRight, BookOpen } from "@phosphor-icons/react";
-import { books, featuredBookId } from "@/lib/books";
+import { useCatalog } from "@/components/catalog-provider";
 import { useLibrary } from "@/lib/store";
 import { percent } from "@/lib/utils";
 import { Book3D } from "@/components/book-3d";
 
 export function Hero() {
+  const { books, featuredBookId } = useCatalog();
   const { progress } = useLibrary();
-  const book = books.find((item) => item.id === featuredBookId) ?? books[0];
-  const total = book.pages.length;
-  const page = progress[book.id] ?? 0;
+
+  // The hero doubles as a "continue reading" card, so it follows the newest
+  // progress timestamp instead of the fixed featured flag. The featured book
+  // remains the fallback for a brand-new library.
+  const lastReadId = useMemo(() => {
+    let bestId: string | null = null;
+    let bestAt = 0;
+    for (const [id, entry] of Object.entries(progress)) {
+      const at = entry?.updatedAt ?? 0;
+      if (at <= bestAt) continue;
+      if (!books.some((item) => item.id === id)) continue;
+      bestAt = at;
+      bestId = id;
+    }
+    return bestId;
+  }, [books, progress]);
+
+  const book =
+    books.find((item) => item.id === (lastReadId ?? featuredBookId)) ?? books[0];
+  const entry = progress[book.id];
+  const total = entry?.totalPages ?? book.pages.length;
+  const page = entry?.currentPage ?? 0;
   const pct = percent(page, total);
   const finished = page >= total;
-  const fan = books.filter((item) => item.id !== book.id).slice(0, 2);
+
+  // The side covers rotate from the active book's catalog position. A plain
+  // `filter` pins the first catalog book in the left slot forever, which looks
+  // like the cover never updates. Rotating makes both sides change whenever
+  // the last-read book changes.
+  const fanIndex = books.findIndex((item) => item.id === book.id);
+  const fan =
+    fanIndex < 0
+      ? books.filter((item) => item.id !== book.id).slice(0, 2)
+      : [...books.slice(fanIndex + 1), ...books.slice(0, fanIndex)].slice(0, 2);
 
   const pointerX = useMotionValue(0);
   const pointerY = useMotionValue(0);
@@ -140,6 +170,7 @@ export function Hero() {
           className="relative mx-auto aspect-[1.06/1] w-full max-w-[520px]"
         >
           <motion.div
+            key={`fan-left-${fan[0]?.id ?? book.id}`}
             initial={reduceMotion ? false : { opacity: 0, y: 26, rotate: -10 }}
             animate={{ opacity: 1, y: 0, rotate: -7 }}
             transition={{ duration: 0.9, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
@@ -149,13 +180,16 @@ export function Hero() {
               book={fan[0] ?? book}
               yaw={-18}
               progress={
-                (progress[fan[0]?.id ?? book.id] ?? 0) /
-                (fan[0]?.pages.length ?? book.pages.length)
+                (progress[fan[0]?.id ?? book.id]?.currentPage ?? 0) /
+                (progress[fan[0]?.id ?? book.id]?.totalPages ??
+                  fan[0]?.pages.length ??
+                  book.pages.length)
               }
             />
           </motion.div>
 
           <motion.div
+            key={`fan-right-${fan[1]?.id ?? book.id}`}
             initial={reduceMotion ? false : { opacity: 0, y: 20, rotate: 9 }}
             animate={{ opacity: 1, y: 0, rotate: 7 }}
             transition={{ duration: 0.9, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
@@ -165,13 +199,16 @@ export function Hero() {
               book={fan[1] ?? book}
               yaw={-14}
               progress={
-                (progress[fan[1]?.id ?? book.id] ?? 0) /
-                (fan[1]?.pages.length ?? book.pages.length)
+                (progress[fan[1]?.id ?? book.id]?.currentPage ?? 0) /
+                (progress[fan[1]?.id ?? book.id]?.totalPages ??
+                  fan[1]?.pages.length ??
+                  book.pages.length)
               }
             />
           </motion.div>
 
           <motion.div
+            key={`main-${book.id}`}
             initial={reduceMotion ? false : { opacity: 0, y: 34 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}

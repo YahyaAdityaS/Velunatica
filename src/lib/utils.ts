@@ -11,6 +11,11 @@ export function percent(value: number, total: number) {
   return Math.round((value / total) * 100);
 }
 
+/** Public Google Drive URL for a PDF file, used as a manual fallback. */
+export function driveFileUrl(fileId: string) {
+  return `https://drive.google.com/file/d/${fileId.trim()}/view`;
+}
+
 export function formatDate(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";

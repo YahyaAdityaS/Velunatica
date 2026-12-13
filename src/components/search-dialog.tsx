@@ -4,7 +4,9 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { books, statusOf } from "@/lib/books";
+import { useCatalog } from "@/components/catalog-provider";
+import { statusOf } from "@/lib/books";
+import { genreShortLabel } from "@/lib/genres";
 import { useLibrary } from "@/lib/store";
 import { BookCover } from "./book-cover";
 
@@ -16,6 +18,7 @@ export function SearchDialog({
   onClose: () => void;
 }) {
   const { progress } = useLibrary();
+  const { books } = useCatalog();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -44,11 +47,11 @@ export function SearchDialog({
     const term = query.trim().toLowerCase();
     if (!term) return books;
     return books.filter((book) =>
-      `${book.title} ${book.author} ${book.genre}`
+      `${book.title} ${book.author} ${book.genre} ${genreShortLabel(book.genre)}`
         .toLowerCase()
         .includes(term),
     );
-  }, [query]);
+  }, [query, books]);
 
   return (
     <AnimatePresence>
@@ -112,8 +115,10 @@ export function SearchDialog({
               ) : (
                 <ul>
                   {results.map((book) => {
-                    const page = progress[book.id] ?? 0;
-                    const status = statusOf(book, page);
+                    const entry = progress[book.id];
+                    const page = entry?.currentPage ?? 0;
+                    const total = entry?.totalPages ?? book.pages.length;
+                    const status = statusOf(book, page, total);
                     return (
                       <li key={book.id}>
                         <Link

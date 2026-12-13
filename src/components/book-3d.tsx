@@ -23,7 +23,9 @@ export function Book3D({
   yaw = -16,
   pitch = 2.5,
 }: Book3DProps) {
-  const depth = Math.round(depthExtra + 10 + progress * 22);
+  // The closed book's page block and read line both follow the reading ratio.
+  const ratio = Math.min(Math.max(progress, 0), 1);
+  const depth = Math.round(depthExtra + 10 + ratio * 22);
   const style = {
     "--depth": `${depth}px`,
     "--spine-color": book.palette.from,
@@ -42,7 +44,7 @@ export function Book3D({
         <div className={styles.pages} aria-hidden>
           <span
             className={styles.readLine}
-            style={{ bottom: `${Math.min(Math.max(progress, 0), 1) * 100}%` }}
+            style={{ bottom: `${ratio * 100}%` }}
           />
         </div>
         <div className={styles.topEdge} aria-hidden />

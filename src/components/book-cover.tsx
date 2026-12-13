@@ -1,4 +1,5 @@
 import type { Book, CoverMotif } from "@/lib/types";
+import { genreShortLabel } from "@/lib/genres";
 import { cn } from "@/lib/utils";
 
 function Motif({
@@ -257,10 +258,10 @@ export function BookCover({
       <div className="relative z-10 flex size-full flex-col p-[8cqw]">
         <div className="flex items-center justify-between">
           <span
-            className="font-sans text-[4.1cqw] font-semibold uppercase"
+            className="max-w-[64%] truncate font-sans text-[4.1cqw] font-semibold uppercase"
             style={{ letterSpacing: "0.19em", opacity: 0.72 }}
           >
-            {book.genre}
+            {genreShortLabel(book.genre)}
           </span>
           <span
             className="font-sans text-[4.1cqw] font-medium tabular-nums"
@@ -294,6 +295,16 @@ export function BookCover({
           </p>
         </div>
       </div>
+
+      {book.thumbnail_url ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-20 bg-cover bg-center"
+          style={{
+            backgroundImage: `url("${book.thumbnail_url.replace(/"/g, "%22")}")`,
+          }}
+        />
+      ) : null}
     </div>
   );
 }

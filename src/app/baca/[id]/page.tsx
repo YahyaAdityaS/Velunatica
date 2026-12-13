@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getBook } from "@/lib/books";
+import { getBook } from "@/lib/catalog";
 import { clamp } from "@/lib/utils";
 import { ReaderView } from "@/components/reader/reader-view";
 
@@ -12,7 +12,7 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const book = getBook(id);
+  const book = await getBook(id);
   if (!book) return { title: "Buku tidak ditemukan" };
   return {
     title: `Baca ${book.title}`,
@@ -29,7 +29,7 @@ export default async function ReaderPage({
 }) {
   const { id } = await params;
   const { page } = await searchParams;
-  const book = getBook(id);
+  const book = await getBook(id);
   if (!book) notFound();
 
   const raw = Array.isArray(page) ? page[0] : page;

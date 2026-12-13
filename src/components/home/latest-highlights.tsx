@@ -1,13 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight } from "@phosphor-icons/react";
-import { getBook } from "@/lib/books";
+import { ArrowUpRight, Highlighter, NotePencil } from "@phosphor-icons/react";
+import { useCatalog } from "@/components/catalog-provider";
+import { pageLabel } from "@/lib/books";
 import { useLibrary } from "@/lib/store";
-import { formatDate } from "@/lib/utils";
 import type { Highlight } from "@/lib/types";
 
-function QuoteMark({ color, children }: { color: string; children: React.ReactNode }) {
+type FeedItem = Highlight & { bookId: string };
+
+function QuoteMark({
+  color,
+  children,
+}: {
+  color: string;
+  children: React.ReactNode;
+}) {
   return (
     <span
       style={{
@@ -23,9 +31,25 @@ function QuoteMark({ color, children }: { color: string; children: React.ReactNo
   );
 }
 
-function BigHighlight({ highlight }: { highlight: Highlight }) {
-  const book = getBook(highlight.bookId);
+function TypeTag({ type }: { type: Highlight["type"] }) {
+  const isPin = type === "page_pin";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.13em]">
+      {isPin ? <NotePencil size={11} /> : <Highlighter size={11} />}
+      {isPin ? "Catatan halaman" : "Stabilo"}
+    </span>
+  );
+}
+
+function BigHighlight({ item }: { item: FeedItem }) {
+  const { getBook } = useCatalog();
+  const book = getBook(item.bookId);
   if (!book) return null;
+  const isPin = item.type === "page_pin";
+  const body = isPin
+    ? item.note || "Penanda halaman"
+    : item.text || "Kutipan tersimpan";
+
   return (
     <article className="group relative flex min-h-[300px] flex-col justify-between overflow-hidden rounded-[24px] bg-paper p-7 text-[#241c13] shadow-[0_30px_64px_-46px_var(--shadow-ink)] sm:p-9">
       <div className="flex items-center justify-between gap-4">
@@ -33,21 +57,19 @@ function BigHighlight({ highlight }: { highlight: Highlight }) {
           {book.title}
         </p>
         <span className="text-[11px] tabular-nums text-[#241c13]/45">
-          Hlm. {highlight.pageNumber}
+          {pageLabel(item.page, book.page_offset)}
         </span>
       </div>
 
       <p className="mt-8 max-w-[26ch] font-serif text-[clamp(1.55rem,2.5vw,2.1rem)] leading-[1.32] tracking-[-0.01em]">
-        <QuoteMark color={highlight.color}>
-          {highlight.text}
-        </QuoteMark>
+        <QuoteMark color={item.color}>{body}</QuoteMark>
       </p>
 
       <div className="mt-8 flex items-end justify-between gap-4">
         <div>
           <p className="text-[13px] font-medium">{book.author}</p>
-          <p className="mt-0.5 text-[11.5px] text-[#241c13]/50">
-            {formatDate(highlight.createdAt)}
+          <p className="mt-1 text-[10.5px] uppercase tracking-[0.13em] text-[#241c13]/50">
+            <TypeTag type={item.type} />
           </p>
         </div>
         <span className="flex size-10 items-center justify-center rounded-full border border-[#241c13]/15 transition-colors group-hover:border-[#241c13]/40">
@@ -56,30 +78,41 @@ function BigHighlight({ highlight }: { highlight: Highlight }) {
       </div>
 
       <Link
-        href={`/baca/${book.id}?page=${highlight.pageNumber}`}
+        href={`/baca/${book.id}?page=${item.page}`}
         className="absolute inset-0 rounded-[24px]"
-        aria-label={`Buka ${book.title} di halaman ${highlight.pageNumber}`}
+        aria-label={`Buka ${book.title} di halaman ${item.page}`}
       />
     </article>
   );
 }
 
-function SmallHighlight({ highlight }: { highlight: Highlight }) {
-  const book = getBook(highlight.bookId);
+function SmallHighlight({ item }: { item: FeedItem }) {
+  const { getBook } = useCatalog();
+  const book = getBook(item.bookId);
   if (!book) return null;
+  const isPin = item.type === "page_pin";
+  const body = isPin
+    ? item.note || "Penanda halaman"
+    : item.text || "Kutipan tersimpan";
+
   return (
     <article className="group relative flex flex-1 gap-4 rounded-[20px] border border-line bg-surface p-5 transition-colors hover:border-line-strong">
       <span
         aria-hidden
         className="mt-1 w-[3px] shrink-0 self-stretch rounded-full"
-        style={{ backgroundColor: highlight.color }}
+        style={{ backgroundColor: item.color }}
       />
       <div className="min-w-0">
         <p className="line-clamp-3 font-serif text-[16.5px] leading-[1.45] text-fg">
-          &ldquo;{highlight.text}&rdquo;
+          “{body}”
         </p>
-        <p className="mt-3 text-[11.5px] text-muted">
-          {book.title}, hlm. {highlight.pageNumber}
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted">
+          <span>
+            {book.title}, {pageLabel(item.page, book.page_offset)}
+          </span>
+          <span className="text-[10px] uppercase tracking-[0.12em] text-muted/80">
+            <TypeTag type={item.type} />
+          </span>
         </p>
       </div>
       <ArrowUpRight
@@ -87,9 +120,9 @@ function SmallHighlight({ highlight }: { highlight: Highlight }) {
         className="mt-0.5 shrink-0 text-muted transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
       />
       <Link
-        href={`/baca/${book.id}?page=${highlight.pageNumber}`}
+        href={`/baca/${book.id}?page=${item.page}`}
         className="absolute inset-0 rounded-[20px]"
-        aria-label={`Buka ${book.title} di halaman ${highlight.pageNumber}`}
+        aria-label={`Buka ${book.title} di halaman ${item.page}`}
       />
     </article>
   );
@@ -97,11 +130,9 @@ function SmallHighlight({ highlight }: { highlight: Highlight }) {
 
 export function LatestHighlights() {
   const { highlights } = useLibrary();
-  const latest = [...highlights]
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    )
+  const latest = Object.entries(highlights)
+    .flatMap(([bookId, items]) => items.map((item) => ({ ...item, bookId })))
+    .sort((a, b) => b.id.localeCompare(a.id))
     .slice(0, 3);
 
   if (latest.length === 0) return null;
@@ -119,7 +150,7 @@ export function LatestHighlights() {
             Stabilo terakhir
           </h2>
           <p className="mt-2 text-sm text-muted">
-            Kutipan yang kamu tandai, tersimpan rapi.
+            Kutipan dan catatan halaman yang kamu tandai, tersimpan rapi.
           </p>
         </div>
         <Link
@@ -135,10 +166,10 @@ export function LatestHighlights() {
       </div>
 
       <div className="mt-8 grid gap-4 lg:grid-cols-[1.32fr_1fr] lg:gap-5">
-        <BigHighlight highlight={latest[0]} />
+        <BigHighlight item={latest[0]} />
         <div className="flex flex-col gap-4 lg:gap-5">
-          {latest.slice(1).map((highlight) => (
-            <SmallHighlight key={highlight.id} highlight={highlight} />
+          {latest.slice(1).map((item) => (
+            <SmallHighlight key={item.id} item={item} />
           ))}
         </div>
       </div>

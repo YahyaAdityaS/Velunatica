@@ -5,6 +5,8 @@ import {
   Newsreader,
 } from "next/font/google";
 import { LibraryProvider } from "@/lib/store";
+import { getCatalog } from "@/lib/catalog";
+import { CatalogProvider } from "@/components/catalog-provider";
 import "./globals.css";
 
 const bricolage = Bricolage_Grotesque({
@@ -27,22 +29,88 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
+  // Ganti dengan domain asli saat sudah di-deploy ke production
+  metadataBase: new URL("https://velunatica.com"),
   title: {
-    default: "Velunatica - Ruang baca pribadi",
-    template: "%s - Velunatica",
+    default: "Velunatica — Ruang Baca & Arsip Pribadi",
+    template: "%s — Velunatica",
   },
   description:
-    "Rak buku pribadi dengan pengalaman membaca tiga dimensi, stabilo, dan penanda halaman.",
+    "Ruang baca pribadi kurasi dengan tata letak buku tiga dimensi, penanda warna, catatan halaman, dan sinkronisasi lintas perangkat.",
+  applicationName: "Velunatica",
+  keywords: [
+    "Velunatica",
+    "ruang baca pribadi",
+    "digital reader",
+    "rak buku digital",
+    "catatan bacaan",
+    "bookmark buku",
+  ],
+  authors: [{ name: "Velunatica" }],
+  creator: "Velunatica",
+  publisher: "Velunatica",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    url: "/",
+    siteName: "Velunatica",
+    title: "Velunatica — Ruang Baca & Arsip Pribadi",
+    description:
+      "Ruang baca pribadi kurasi dengan tata letak buku tiga dimensi, penanda warna, catatan halaman, dan sinkronisasi lintas perangkat.",
+    images: [
+      {
+        url: "/velu-banner.png", // Disarankan pakai gambar banner/OG 1200x630px di folder public
+        width: 1200,
+        height: 630,
+        alt: "Velunatica — Ruang Baca & Arsip Pribadi",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Velunatica — Ruang Baca & Arsip Pribadi",
+    description:
+      "Ruang baca pribadi kurasi dengan tata letak buku tiga dimensi, penanda warna, dan catatan halaman.",
+    images: ["/velu-banner.png"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
   icons: {
-    icon: "/velu-final.png", // Ganti sesuai nama & lokasi file di dalam folder public
+    icon: "/velu-final.png",
+    shortcut: "/velu-final.png",
+    apple: "/velu-final.png",
   },
 };
 
 const themeScript = `
 (function () {
   try {
-    var stored = localStorage.getItem("velunatica:app-theme");
-    var theme = stored === "light" || stored === "dark"
+    var stored = null;
+    var raw = localStorage.getItem("velunatica:state:v1");
+    if (raw) {
+      try {
+        var parsed = JSON.parse(raw);
+        if (parsed && (parsed.appTheme === "light" || parsed.appTheme === "dark")) {
+          stored = parsed.appTheme;
+        }
+      } catch (error) {}
+    }
+    if (!stored) {
+      var legacy = localStorage.getItem("velunatica:app-theme");
+      if (legacy === "light" || legacy === "dark") stored = legacy;
+    }
+    var theme = stored
       ? stored
       : (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
     document.documentElement.dataset.theme = theme;
@@ -52,9 +120,11 @@ const themeScript = `
 })();
 `;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const catalog = await getCatalog();
+
   return (
     <html
       lang="id"
@@ -66,7 +136,12 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-[100dvh] bg-bg font-sans text-fg antialiased">
-        <LibraryProvider>{children}</LibraryProvider>
+        <CatalogProvider
+          books={catalog.books}
+          featuredBookId={catalog.featuredBookId}
+        >
+          <LibraryProvider>{children}</LibraryProvider>
+        </CatalogProvider>
       </body>
     </html>
   );

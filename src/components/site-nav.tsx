@@ -2,10 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import {
+  Cloud,
+  CloudArrowUp,
+  CloudCheck,
+  MagnifyingGlass,
+} from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
+import { useLibrary } from "@/lib/store";
 import { Logo } from "./logo";
 import { SearchDialog } from "./search-dialog";
+import { SyncDialog } from "./sync-dialog";
 import { ThemeToggle } from "./theme-toggle";
 
 const links = [
@@ -15,8 +22,17 @@ const links = [
 
 export function SiteNav() {
   const pathname = usePathname();
+  const { syncStatus } = useLibrary();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [stabiloActive, setStabiloActive] = useState(false);
+
+  const SyncIcon =
+    syncStatus === "synced"
+      ? CloudCheck
+      : syncStatus === "syncing"
+        ? CloudArrowUp
+        : Cloud;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -132,11 +148,35 @@ export function SiteNav() {
           >
             <MagnifyingGlass size={19} />
           </button>
+          <button
+            type="button"
+            onClick={() => setSyncOpen(true)}
+            className={`icon-btn relative ${
+              syncStatus === "synced" ? "text-accent" : ""
+            }`}
+            aria-label="Sinkronisasi antar perangkat"
+            title={
+              syncStatus === "synced"
+                ? "Tersinkron"
+                : syncStatus === "syncing"
+                  ? "Menyinkronkan…"
+                  : "Sinkronisasi"
+            }
+          >
+            <SyncIcon size={19} />
+            {syncStatus === "error" ? (
+              <span
+                aria-hidden
+                className="absolute right-2 top-2 size-1.5 rounded-full bg-[#e06a5a]"
+              />
+            ) : null}
+          </button>
           <ThemeToggle />
         </div>
       </nav>
 
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
     </header>
   );
 }

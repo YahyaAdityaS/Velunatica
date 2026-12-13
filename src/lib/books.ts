@@ -1,4 +1,10 @@
-import type { Book, Highlight, LibrarySeed } from "./types";
+import type {
+  Book,
+  BookHighlights,
+  BookPage,
+  BookProgress,
+  LibrarySeed,
+} from "./types";
 
 export const books: Book[] = [
   {
@@ -6,7 +12,7 @@ export const books: Book[] = [
     title: "Nyala",
     author: "Laras Ayuningtyas",
     year: 2024,
-    genre: "Novel pendek",
+    genre: "Novel",
     synopsis:
       "Empat bab tentang api kecil yang menolak padam: lampu minyak di rumah nenek, sumbu lilin di malam tanpa listrik, dan keberanian yang tumbuh pelan-pelan di kota yang selalu berburu waktu.",
     palette: {
@@ -16,6 +22,15 @@ export const books: Book[] = [
       accent: "#ffc98f",
     },
     motif: "sun",
+    drive_file_id: "1NyalaPdfVeluDrive0001",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Api Kecil", pdf_page: 1 },
+      { title: "Bab Dua · Sumur", pdf_page: 4 },
+      { title: "Bab Tiga · Hujan Pertama", pdf_page: 7 },
+      { title: "Bab Empat · Pulang", pdf_page: 10 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -110,7 +125,7 @@ export const books: Book[] = [
     title: "Peta Pulang",
     author: "Banyu Pratama",
     year: 2022,
-    genre: "Novel pendek",
+    genre: "Novel",
     synopsis:
       "Seorang pembuat peta kehilangan arah di kotanya sendiri. Ia menelusuri gang, dermaga, dan nama jalan lama untuk menemukan satu tempat yang tidak pernah tergambar di kertas mana pun.",
     palette: {
@@ -120,6 +135,13 @@ export const books: Book[] = [
       accent: "#84dbc4",
     },
     motif: "wave",
+    drive_file_id: "1PetaPulangPdfVeluDrive02",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Kota yang Salah", pdf_page: 1 },
+      { title: "Bab Dua · Nama Lama", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -171,7 +193,7 @@ export const books: Book[] = [
     title: "Orkestra Hujan",
     author: "Mahesa Adiwangsa",
     year: 2021,
-    genre: "Novel pendek",
+    genre: "Novel",
     synopsis:
       "Di kota yang hujan sepanjang tahun, seorang pemain biola kedua memimpin orkestra dadakan di halte bus. Setiap tetes air menjadi not, setiap penumpang menjadi penonton.",
     palette: {
@@ -181,6 +203,13 @@ export const books: Book[] = [
       accent: "#a5b8ff",
     },
     motif: "arc",
+    drive_file_id: "1OrkestraHujanPdfVelu003",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Biola Kedua", pdf_page: 1 },
+      { title: "Bab Dua · Penonton", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -231,7 +260,7 @@ export const books: Book[] = [
     title: "Kamar 07",
     author: "Nadia Sarwono",
     year: 2025,
-    genre: "Cerita pendek",
+    genre: "Cerpen & Antologi",
     synopsis:
       "Sebuah kamar hotel di tepi pantai menyimpan surat-surat dari tamu yang datang dan pergi. Ketika tamu kesepuluh membuka laci, ia menemukan namanya sudah tertulis di sana.",
     palette: {
@@ -241,6 +270,13 @@ export const books: Book[] = [
       accent: "#ff9db8",
     },
     motif: "grid",
+    drive_file_id: "1Kamar07PdfVeluDrive00004",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Laci", pdf_page: 1 },
+      { title: "Bab Dua · Pagi", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -292,7 +328,7 @@ export const books: Book[] = [
     title: "Tanah Sebelum Kabut",
     author: "Rangga Mahendra",
     year: 2019,
-    genre: "Novel pendek",
+    genre: "Novel",
     synopsis:
       "Di desa yang hilang dari peta, kabut datang lebih awal setiap tahun. Seorang anak penjaga mercusuar mencatat apa saja yang perlahan dilupakan oleh orang dewasa.",
     palette: {
@@ -302,6 +338,13 @@ export const books: Book[] = [
       accent: "#d8ce7a",
     },
     motif: "fold",
+    drive_file_id: "1TanahSebelumKabutVelu005",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Mercusuar", pdf_page: 1 },
+      { title: "Bab Dua · Nama", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -353,7 +396,7 @@ export const books: Book[] = [
     title: "Garis Lintang",
     author: "Aditya Nurhadi",
     year: 2020,
-    genre: "Novel pendek",
+    genre: "Novel",
     synopsis:
       "Seorang pelaut tua mengukur jarak dengan lagu dan bintang. Di pelayaran terakhirnya, ia harus memilih antara pulau yang dijanjikan dan laut yang sudah menjadi rumah.",
     palette: {
@@ -363,6 +406,13 @@ export const books: Book[] = [
       accent: "#7ce0b4",
     },
     motif: "orbit",
+    drive_file_id: "1GarisLintangPdfVeluDrive06",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Lagu dan Bintang", pdf_page: 1 },
+      { title: "Bab Dua · Pulau", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -414,7 +464,7 @@ export const books: Book[] = [
     title: "Buku Harian Angin",
     author: "Sekar Ayu",
     year: 2018,
-    genre: "Cerita pendek",
+    genre: "Cerpen & Antologi",
     synopsis:
       "Seorang pembuat layang-layang menulis surat kepada angin setiap pagi. Catatannya tentang musim, anak-anak, dan benang putus menjadi buku harian sebuah kota kecil.",
     palette: {
@@ -424,6 +474,13 @@ export const books: Book[] = [
       accent: "#ffd08a",
     },
     motif: "seed",
+    drive_file_id: "1BukuHarianAnginVeluDrive07",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [
+      { title: "Bab Satu · Benang", pdf_page: 1 },
+      { title: "Bab Dua · Musim", pdf_page: 4 },
+    ],
     pages: [
       {
         chapter: "Satu",
@@ -476,7 +533,7 @@ export const books: Book[] = [
     title: "Sesudah Senja",
     author: "Kirana Wulandari",
     year: 2023,
-    genre: "Cerita pendek",
+    genre: "Cerpen & Antologi",
     synopsis:
       "Fotografer jalanan menunggu cahaya terakhir di lima sudut kota. Yang ia cari bukan gambar sempurna, melainkan wajah-wajah yang bersedia berhenti sebentar.",
     palette: {
@@ -486,6 +543,10 @@ export const books: Book[] = [
       accent: "#c9a0f0",
     },
     motif: "stack",
+    drive_file_id: "1SesudahSenjaPdfVeluDrive08",
+    is_scanned: false,
+    page_offset: 0,
+    toc: [],
     pages: [
       {
         chapter: "Satu",
@@ -532,6 +593,33 @@ export const books: Book[] = [
       },
     ],
   },
+  {
+    id: "laut-menyimpan-nama",
+    title: "Laut yang Menyimpan Nama",
+    author: "Nusa Adikara",
+    year: 2017,
+    genre: "Sejarah & Biografi",
+    synopsis:
+      "Naskah perjalanan seorang pencatat pelabuhan, dipindai dari buku catatan lusuh. Setiap dermaga menyimpan nama pelaut yang tidak pernah kembali, dan setiap halaman adalah gambar tanpa lapisan teks.",
+    palette: {
+      from: "#33536b",
+      to: "#0e1c26",
+      ink: "#e6f1f7",
+      accent: "#8fc7dd",
+    },
+    motif: "wave",
+    drive_file_id: "1LautMenyimpanNamaScanVelu09",
+    is_scanned: true,
+    page_offset: 6,
+    toc: [
+      { title: "Prakata · Peta yang Hilang", pdf_page: 9 },
+      { title: "Bab 1 · Suara dari Dermaga", pdf_page: 17 },
+      { title: "Bab 2 · Nama di Balik Kabut", pdf_page: 29 },
+      { title: "Bab 3 · Ombak yang Menyimpan", pdf_page: 43 },
+      { title: "Penutup · Pulang Tanpa Pulau", pdf_page: 60 },
+    ],
+    pages: scannedPages(68),
+  },
 ];
 
 export const featuredBookId = "nyala";
@@ -544,6 +632,11 @@ export function bookPages(book: Book) {
   return book.pages.length;
 }
 
+/** Placeholder pages for a scanned PDF that has no text layer. */
+function scannedPages(total: number): BookPage[] {
+  return Array.from({ length: total }, () => ({ paragraphs: [] }));
+}
+
 export const highlightColors = [
   { name: "Kuning", value: "#f3dd76" },
   { name: "Mint", value: "#a9e3c4" },
@@ -551,61 +644,109 @@ export const highlightColors = [
   { name: "Biru", value: "#b9d3f2" },
 ] as const;
 
-const seedHighlights: Highlight[] = [
-  {
-    id: "hl_10231",
-    bookId: "nyala",
-    pageNumber: 12,
-    text: "Di luar, kota terus menyala. Di dalam, satu nyala cukup.",
-    color: "#f4b8c9",
-    createdAt: "2026-12-10T19:40:00Z",
-  },
-  {
-    id: "hl_10230",
-    bookId: "peta-pulang",
-    pageNumber: 6,
-    text: "Jangan cari jalan pulang. Cari yang membuatmu berhenti.",
-    color: "#a9e3c4",
-    createdAt: "2026-12-08T08:15:00Z",
-  },
-  {
-    id: "hl_10229",
-    bookId: "garis-lintang",
-    pageNumber: 6,
-    text: "Kalau kamu tersesat, jangan cari pulau. Cari bintang yang paling terang, lalu ingat siapa yang mengajarkannya padamu.",
-    color: "#f3dd76",
-    createdAt: "2026-12-06T21:05:00Z",
-  },
-  {
-    id: "hl_10228",
-    bookId: "nyala",
-    pageNumber: 3,
-    text: "Api kecil itu bergerak setiap kali angin masuk dari celah jendela, tetapi tidak pernah benar-benar mati.",
-    color: "#f3dd76",
-    createdAt: "2026-12-02T18:20:00Z",
-  },
-  {
-    id: "hl_10227",
-    bookId: "orkestra-hujan",
-    pageNumber: 6,
-    text: "Di luar, tidak hujan. Tetapi Arun tetap menutup mata, dan mendengar tetes air di halte, satu per satu, seperti tepuk tangan.",
-    color: "#b9d3f2",
-    createdAt: "2026-12-04T20:10:00Z",
-  },
-];
+/** Printed book page for a 1-based PDF page. */
+export function bookPageOf(pdfPage: number, pageOffset: number) {
+  return pdfPage - pageOffset;
+}
+
+/** Human-readable page label that respects `page_offset`. */
+export function pageLabel(pdfPage: number, pageOffset: number) {
+  const printed = bookPageOf(pdfPage, pageOffset);
+  if (printed < 1) return `Page ${pdfPage}`;
+  return pageOffset === 0
+    ? `Hlm. ${printed}`
+    : `Hlm. ${printed} — Page ${pdfPage}`;
+}
+
+/** Compact page number for counters and lists. */
+export function pageNumberLabel(pdfPage: number, pageOffset: number) {
+  const printed = bookPageOf(pdfPage, pageOffset);
+  return printed < 1 ? `P${pdfPage}` : String(printed);
+}
+
+const seedHighlights: BookHighlights = {
+  "laut-menyimpan-nama": [
+    {
+      id: "hl_10232",
+      page: 21,
+      type: "page_pin",
+      note: "Bandingkan dermaga ini dengan peta di halaman 9. Suaranya sama-sama menghilang di kabut.",
+      color: "#a9e3c4",
+    },
+    {
+      id: "hl_10226",
+      page: 35,
+      type: "page_pin",
+      note: "Tandai bagian ini untuk dibaca ulang bersama catatan pelabuhan.",
+      color: "#b9d3f2",
+    },
+  ],
+  nyala: [
+    {
+      id: "hl_10231",
+      page: 12,
+      type: "text",
+      text: "Di luar, kota terus menyala. Di dalam, satu nyala cukup.",
+      color: "#f4b8c9",
+    },
+    {
+      id: "hl_10228",
+      page: 3,
+      type: "text",
+      text: "Api kecil itu bergerak setiap kali angin masuk dari celah jendela, tetapi tidak pernah benar-benar mati.",
+      color: "#f3dd76",
+    },
+  ],
+  "peta-pulang": [
+    {
+      id: "hl_10230",
+      page: 6,
+      type: "text",
+      text: "Jangan cari jalan pulang. Cari yang membuatmu berhenti.",
+      color: "#a9e3c4",
+    },
+  ],
+  "garis-lintang": [
+    {
+      id: "hl_10229",
+      page: 6,
+      type: "text",
+      text: "Kalau kamu tersesat, jangan cari pulau. Cari bintang yang paling terang, lalu ingat siapa yang mengajarkannya padamu.",
+      color: "#f3dd76",
+    },
+  ],
+  "orkestra-hujan": [
+    {
+      id: "hl_10227",
+      page: 6,
+      type: "text",
+      text: "Di luar, tidak hujan. Tetapi Arun tetap menutup mata, dan mendengar tetes air di halte, satu per satu, seperti tepuk tangan.",
+      color: "#b9d3f2",
+    },
+  ],
+};
+
+function seedProgress(id: string, currentPage: number): BookProgress {
+  return {
+    currentPage,
+    totalPages: getBook(id)?.pages.length ?? currentPage,
+  };
+}
 
 export const seedLibrary: LibrarySeed = {
   progress: {
-    nyala: 7,
-    "peta-pulang": 3,
-    "orkestra-hujan": 6,
-    "kamar-07": 6,
-    "garis-lintang": 2,
+    nyala: seedProgress("nyala", 7),
+    "peta-pulang": seedProgress("peta-pulang", 3),
+    "orkestra-hujan": seedProgress("orkestra-hujan", 6),
+    "kamar-07": seedProgress("kamar-07", 6),
+    "garis-lintang": seedProgress("garis-lintang", 2),
+    "laut-menyimpan-nama": seedProgress("laut-menyimpan-nama", 23),
   },
   bookmarks: {
     nyala: [3, 9],
     "peta-pulang": [5],
     "orkestra-hujan": [6],
+    "laut-menyimpan-nama": [9, 35],
   },
   saved: ["tanah-sebelum-kabut", "buku-harian-angin", "sesudah-senja"],
   highlights: seedHighlights,
@@ -613,8 +754,12 @@ export const seedLibrary: LibrarySeed = {
 
 export type BookStatus = "new" | "reading" | "finished";
 
-export function statusOf(book: Book, page: number): BookStatus {
+export function statusOf(
+  book: Book,
+  page: number,
+  total = book.pages.length,
+): BookStatus {
   if (page <= 0) return "new";
-  if (page >= book.pages.length) return "finished";
+  if (page >= total) return "finished";
   return "reading";
 }
