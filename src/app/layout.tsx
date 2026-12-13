@@ -91,6 +91,9 @@ export const metadata: Metadata = {
     shortcut: "/velu-final.png",
     apple: "/velu-final.png",
   },
+  verification: {
+    google: "Lda4PjCzGoNecEjUjuk46YwhwW_zdF1v2QNYTeC0ilc",
+  },
 };
 
 const themeScript = `
