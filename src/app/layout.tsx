@@ -30,7 +30,7 @@ const newsreader = Newsreader({
 
 export const metadata: Metadata = {
   // Ganti dengan domain asli saat sudah di-deploy ke production
-  metadataBase: new URL("https://velunatica.com"),
+  metadataBase: new URL("https://velunatica.vercel.app/"),
   title: {
     default: "Velunatica — Ruang Baca & Arsip Pribadi",
     template: "%s — Velunatica",
