@@ -62,7 +62,7 @@ export const metadata: Metadata = {
       "Ruang baca pribadi kurasi dengan tata letak buku tiga dimensi, penanda warna, catatan halaman, dan sinkronisasi lintas perangkat.",
     images: [
       {
-        url: "/velu-banner.png", // Disarankan pakai gambar banner/OG 1200x630px di folder public
+        url: "/velu-banner.jpeg", // Disarankan pakai gambar banner/OG 1200x630px di folder public
         width: 1200,
         height: 630,
         alt: "Velunatica — Ruang Baca & Arsip Pribadi",
@@ -74,7 +74,7 @@ export const metadata: Metadata = {
     title: "Velunatica — Ruang Baca & Arsip Pribadi",
     description:
       "Ruang baca pribadi kurasi dengan tata letak buku tiga dimensi, penanda warna, dan catatan halaman.",
-    images: ["/velu-banner.png"],
+    images: ["/velu-banner.jpeg"],
   },
   robots: {
     index: true,
