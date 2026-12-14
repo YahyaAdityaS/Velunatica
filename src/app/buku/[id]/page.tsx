@@ -4,8 +4,6 @@ import { getBook } from "@/lib/catalog";
 import { SiteShell } from "@/components/site-shell";
 import { BookDetailView } from "@/components/book/book-detail-view";
 
-export const instant = false;
-
 type TabId = "ringkasan" | "penanda" | "catatan";
 
 function normalizeTab(value: string | string[] | undefined): TabId {

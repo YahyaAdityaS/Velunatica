@@ -4,8 +4,6 @@ import { getBook } from "@/lib/catalog";
 import { clamp } from "@/lib/utils";
 import { ReaderView } from "@/components/reader/reader-view";
 
-export const instant = false;
-
 export async function generateMetadata({
   params,
 }: {

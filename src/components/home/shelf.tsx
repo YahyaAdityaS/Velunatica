@@ -10,7 +10,6 @@ import {
   CaretRight,
 } from "@phosphor-icons/react";
 import { statusOf } from "@/lib/books";
-import { GENRE_OPTIONS } from "@/lib/genres";
 import { useCatalog } from "@/components/catalog-provider";
 import { useLibrary } from "@/lib/store";
 import { percent } from "@/lib/utils";
@@ -33,20 +32,13 @@ export function Shelf() {
   const { progress, saved } = useLibrary();
   const { books } = useCatalog();
   const [filter, setFilter] = useState<FilterId>("all");
-  const [genre, setGenre] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
-  const genreOptions = useMemo(() => {
-    const present = new Set(books.map((book) => book.genre));
-    return GENRE_OPTIONS.filter((item) => present.has(item));
-  }, [books]);
-
   const visible = useMemo(() => {
     const matches = books.filter((book) => {
-      if (genre !== "all" && book.genre !== genre) return false;
       const entry = progress[book.id];
       const currentPage = entry?.currentPage ?? 0;
       const total = entry?.totalPages ?? book.pages.length;
@@ -66,7 +58,7 @@ export function Shelf() {
     }
 
     return matches;
-  }, [books, filter, genre, progress, saved]);
+  }, [books, filter, progress, saved]);
 
   const pageCount = Math.max(1, Math.ceil(visible.length / SHELF_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -81,11 +73,6 @@ export function Shelf() {
 
   const changeFilter = (next: FilterId) => {
     setFilter(next);
-    setPage(1);
-  };
-
-  const changeGenre = (next: string) => {
-    setGenre(next);
     setPage(1);
   };
 
@@ -162,50 +149,8 @@ export function Shelf() {
         </div>
       </div>
 
-      {genreOptions.length > 1 ? (
-        <div
-          className="-mt-2 flex items-center gap-2 overflow-x-auto pb-8"
-          role="group"
-          aria-label="Saring genre"
-        >
-          <span className="shrink-0 pr-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
-            Genre
-          </span>
-          <button
-            type="button"
-            onClick={() => changeGenre("all")}
-            aria-pressed={genre === "all"}
-            className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
-              genre === "all"
-                ? "border-fg bg-fg text-bg"
-                : "border-line text-muted hover:border-line-strong hover:text-fg"
-            }`}
-          >
-            Semua
-          </button>
-          {genreOptions.map((item) => {
-            const active = genre === item;
-            return (
-              <button
-                key={item}
-                type="button"
-                onClick={() => changeGenre(active ? "all" : item)}
-                aria-pressed={active}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                  active
-                    ? "border-fg bg-fg text-bg"
-                    : "border-line text-muted hover:border-line-strong hover:text-fg"
-                }`}
-              >
-                {item}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
       {visible.length === 0 ? (
-        <div className="mt-14 rounded-[24px] border border-dashed border-line-strong px-6 py-16 text-center">
+        <div className="mt-4 rounded-[24px] border border-dashed border-line-strong px-6 py-16 text-center">
           <p className="font-display text-xl">Rak ini masih kosong</p>
           <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
             Belum ada buku di bagian ini. Coba saringan lain, atau mulai
@@ -216,7 +161,7 @@ export function Shelf() {
         <>
           <div
             ref={gridRef}
-            className="mt-10 grid scroll-mt-24 grid-cols-2 gap-x-5 gap-y-12 sm:grid-cols-3 sm:gap-x-8 lg:grid-cols-4 lg:gap-x-10"
+            className="mt-6 grid scroll-mt-24 grid-cols-2 gap-x-5 gap-y-12 sm:grid-cols-3 sm:gap-x-8 lg:grid-cols-4 lg:gap-x-10"
           >
             <AnimatePresence mode="popLayout" initial={false}>
               {paged.map((book, index) => {

@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { getBook, seedLibrary } from "./books";
+import { legacyDemoBookIds } from "./books";
 import type {
   AppTheme,
   BookHighlights,
@@ -125,13 +125,11 @@ function normalizeProgress(raw: unknown): Record<string, BookProgress> {
   const out: Record<string, BookProgress> = {};
 
   for (const [bookId, value] of Object.entries(raw)) {
-    const total = getBook(bookId)?.pages.length ?? 0;
-
     // Old state stored a plain number per book.
     if (typeof value === "number") {
       out[bookId] = {
         currentPage: Math.max(0, value),
-        totalPages: Math.max(total, value, 1),
+        totalPages: Math.max(value, 1),
       };
       continue;
     }
@@ -146,7 +144,7 @@ function normalizeProgress(raw: unknown): Record<string, BookProgress> {
         totalPages:
           typeof entry.totalPages === "number"
             ? Math.max(0, entry.totalPages)
-            : Math.max(total, 1),
+            : 1,
         ...(typeof entry.updatedAt === "number"
           ? { updatedAt: entry.updatedAt }
           : {}),
@@ -256,24 +254,65 @@ function normalizeSyncMeta(raw: unknown): SyncMeta {
   };
 }
 
-function readInitialState(): LibraryState {
-  const fallback: LibraryState = {
+/* ----------------------------- demo data cleanup --------------------------- */
+
+const LEGACY_DEMO_BOOKS = new Set(legacyDemoBookIds);
+
+function isLegacyDemoKey(key: string) {
+  return LEGACY_DEMO_BOOKS.has(key.split(":")[0] ?? key);
+}
+
+function withoutDemoEntries<T>(record: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => !isLegacyDemoKey(key)),
+  );
+}
+
+/**
+ * The bundled demo library is gone. Old device and sync snapshots still carry
+ * progress, bookmarks, saved flags, and highlights for those fictional ids, so
+ * strip them every time state is read or merged.
+ */
+function withoutLegacyDemo(state: LibraryState): LibraryState {
+  return {
+    ...state,
+    progress: withoutDemoEntries(state.progress),
+    bookmarks: withoutDemoEntries(state.bookmarks),
+    saved: state.saved.filter((bookId) => !LEGACY_DEMO_BOOKS.has(bookId)),
+    highlights: withoutDemoEntries(state.highlights),
+    sync: state.sync
+      ? {
+          progress: withoutDemoEntries(state.sync.progress),
+          bookmarks: withoutDemoEntries(state.sync.bookmarks),
+          highlightTombstones: withoutDemoEntries(
+            state.sync.highlightTombstones,
+          ),
+          bookmarkTombstones: withoutDemoEntries(state.sync.bookmarkTombstones),
+        }
+      : state.sync,
+  };
+}
+
+function emptyLibrary(): LibraryState {
+  return {
     appTheme: systemAppTheme(),
     paperTheme: "original",
-    ...seedLibrary,
+    progress: {},
+    bookmarks: {},
+    saved: [],
+    highlights: {},
     sync: emptySyncMeta(),
   };
+}
 
+function readInitialState(): LibraryState {
   try {
     const raw = window.localStorage.getItem(STATE_KEY);
 
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LibraryState>;
       const sync = normalizeSyncMeta(parsed.sync);
-      const progress = {
-        ...seedLibrary.progress,
-        ...normalizeProgress(parsed.progress),
-      };
+      const progress = normalizeProgress(parsed.progress);
 
       for (const [bookId, timestamp] of Object.entries(sync.progress)) {
         const entry = progress[bookId];
@@ -282,23 +321,19 @@ function readInitialState(): LibraryState {
         }
       }
 
-      return {
+      return withoutLegacyDemo({
         appTheme: parsed.appTheme === "light" ? "light" : "dark",
         paperTheme: isPaperTheme(parsed.paperTheme)
           ? parsed.paperTheme
           : "original",
         progress,
-        bookmarks: {
-          ...seedLibrary.bookmarks,
-          ...normalizeBookmarks(parsed.bookmarks),
-        },
-        saved: Array.isArray(parsed.saved) ? parsed.saved : seedLibrary.saved,
-        highlights: {
-          ...seedLibrary.highlights,
-          ...normalizeHighlights(parsed.highlights),
-        },
+        bookmarks: normalizeBookmarks(parsed.bookmarks),
+        saved: Array.isArray(parsed.saved)
+          ? parsed.saved.filter((id): id is string => typeof id === "string")
+          : [],
+        highlights: normalizeHighlights(parsed.highlights),
         sync,
-      };
+      });
     }
 
     // No v1 state yet: migrate the three legacy keys in one pass.
@@ -314,34 +349,24 @@ function readInitialState(): LibraryState {
 
     const storedApp = window.localStorage.getItem(LEGACY_APP_THEME_KEY);
     const storedPaper = window.localStorage.getItem(LEGACY_PAPER_THEME_KEY);
-    const migratedHighlights = legacy
-      ? normalizeHighlights(legacy.highlights)
-      : null;
 
-    return {
+    return withoutLegacyDemo({
       appTheme:
         storedApp === "light" || storedApp === "dark"
           ? storedApp
           : systemAppTheme(),
       paperTheme: isPaperTheme(storedPaper) ? storedPaper : "original",
-      progress: legacy
-        ? { ...seedLibrary.progress, ...normalizeProgress(legacy.progress) }
-        : seedLibrary.progress,
-      bookmarks: legacy
-        ? { ...seedLibrary.bookmarks, ...normalizeBookmarks(legacy.bookmarks) }
-        : seedLibrary.bookmarks,
+      progress: legacy ? normalizeProgress(legacy.progress) : {},
+      bookmarks: legacy ? normalizeBookmarks(legacy.bookmarks) : {},
       saved:
         legacy && Array.isArray(legacy.saved)
-          ? (legacy.saved as string[])
-          : seedLibrary.saved,
-      highlights:
-        migratedHighlights && Object.keys(migratedHighlights).length > 0
-          ? migratedHighlights
-          : seedLibrary.highlights,
+          ? legacy.saved.filter((id): id is string => typeof id === "string")
+          : [],
+      highlights: legacy ? normalizeHighlights(legacy.highlights) : {},
       sync: emptySyncMeta(),
-    };
+    });
   } catch {
-    return fallback;
+    return emptyLibrary();
   }
 }
 
@@ -529,7 +554,7 @@ function mergeLibraryState(
     items.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   }
 
-  return {
+  return withoutLegacyDemo({
     ...local,
     progress,
     bookmarks,
@@ -540,7 +565,7 @@ function mergeLibraryState(
       highlightTombstones,
       bookmarkTombstones,
     },
-  };
+  });
 }
 
 /* -------------------------------- provider -------------------------------- */
@@ -550,7 +575,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<LibraryState>(() => ({
     appTheme: "dark",
     paperTheme: "original",
-    ...seedLibrary,
+    progress: {},
+    bookmarks: {},
+    saved: [],
+    highlights: {},
     sync: emptySyncMeta(),
   }));
 

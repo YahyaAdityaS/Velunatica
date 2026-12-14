@@ -130,8 +130,11 @@ function SmallHighlight({ item }: { item: FeedItem }) {
 
 export function LatestHighlights() {
   const { highlights } = useLibrary();
+  const { getBook } = useCatalog();
   const latest = Object.entries(highlights)
     .flatMap(([bookId, items]) => items.map((item) => ({ ...item, bookId })))
+    // Drop highlights that belong to books outside the live catalog.
+    .filter((item) => Boolean(getBook(item.bookId)))
     .sort((a, b) => b.id.localeCompare(a.id))
     .slice(0, 3);
 

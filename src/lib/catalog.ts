@@ -1,5 +1,4 @@
 import { cacheLife, cacheTag } from "next/cache";
-import { books as localBooks, featuredBookId as localFeaturedBookId } from "./books";
 import { normalizeGenre } from "./genres";
 import type {
   Book,
@@ -9,12 +8,9 @@ import type {
   TocEntry,
 } from "./types";
 
-export type CatalogSource = "sheets" | "local";
-
 export type Catalog = {
   books: Book[];
   featuredBookId: string;
-  source: CatalogSource;
   generatedAt: string | null;
 };
 
@@ -36,7 +32,11 @@ const DEFAULT_PALETTE: BookPalette = {
   accent: "#ffc98f",
 };
 
-const REQUEST_TIMEOUT_MS = 5000;
+/**
+ * Apps Script normally answers in 3–4 seconds. The old 5s limit was tight
+ * enough that a slow sheet response dropped the app to demo data.
+ */
+const REQUEST_TIMEOUT_MS = 30000;
 
 const MISSING_CONTENT =
   "Isi buku ini belum tersedia di Velunatica. Teks lengkapnya akan dimuat dari spreadsheet katalog pada tahap berikutnya.";
@@ -44,7 +44,7 @@ const MISSING_CONTENT =
 /**
  * Last successfully parsed catalog for this server instance. Used when Apps
  * Script times out during a manual refresh: readers keep the previous books
- * instead of dropping to the local demo library.
+ * instead of being thrown back to an empty shelf.
  */
 let lastGoodCatalog: Catalog | null = null;
 
@@ -52,40 +52,29 @@ let lastGoodCatalog: Catalog | null = null;
  * Server-only catalog adapter.
  *
  * The browser never talks to Apps Script directly (no CORS headers there).
- * This module fetches the public JSON catalog, validates it, then falls back
- * to the last good catalog (or the local mock library) so the app keeps
- * working when the API is down or the environment is not configured yet.
+ * This module fetches the public JSON catalog and validates it. There is no
+ * bundled demo fallback: if Sheets is unreachable and no previous catalog
+ * exists, the caller shows a retry screen instead of fictional books.
  */
 export async function getCatalog(): Promise<Catalog> {
   const url = process.env.BOOKS_API_URL?.trim();
   const token = process.env.BOOKS_API_TOKEN?.trim() ?? "";
 
-  if (!url) return localCatalog();
+  if (!url) throw new Error("BOOKS_API_URL is not configured");
 
   try {
     const catalog = await fetchCatalogFromSheets(url, token);
     lastGoodCatalog = catalog;
     return catalog;
-  } catch {
-    return lastGoodCatalog ?? localCatalog();
+  } catch (error) {
+    if (lastGoodCatalog) return lastGoodCatalog;
+    throw error;
   }
 }
 
 export async function getBook(id: string): Promise<Book | undefined> {
   const catalog = await getCatalog();
   return catalog.books.find((book) => book.id === id);
-}
-
-function localCatalog(): Catalog {
-  return {
-    books: localBooks,
-    featuredBookId:
-      localBooks.find((book) => book.id === localFeaturedBookId)?.id ??
-      localBooks[0]?.id ??
-      localFeaturedBookId,
-    source: "local",
-    generatedAt: null,
-  };
 }
 
 async function fetchCatalogFromSheets(
@@ -131,14 +120,11 @@ async function fetchCatalogFromSheets(
 
   const books = parsed.map((item) => item.book);
   const featured =
-    parsed.find((item) => item.featured)?.book.id ??
-    books.find((book) => book.id === localFeaturedBookId)?.id ??
-    books[0].id;
+    parsed.find((item) => item.featured)?.book.id ?? books[0].id;
 
   return {
     books,
     featuredBookId: featured,
-    source: "sheets",
     generatedAt:
       typeof payload.generatedAt === "string" ? payload.generatedAt : null,
   };
@@ -157,18 +143,12 @@ function parseBook(value: unknown): ParsedBook | null {
   const id = text(raw.id);
   if (!id) return null;
 
-  const local = localBooks.find((book) => book.id === id);
-  const isScanned = has(raw, "is_scanned")
-    ? bool(raw.is_scanned)
-    : (local?.is_scanned ?? false);
+  const isScanned = has(raw, "is_scanned") ? bool(raw.is_scanned) : false;
   const remotePages = parsePages(raw.pages);
   const pageCount = number(raw.page_count);
 
   let pages: BookPage[];
-  if (local && local.pages.length > 0) {
-    // Phase 1: text content stays in code, Sheets only drives metadata.
-    pages = local.pages;
-  } else if (remotePages.length > 0) {
+  if (remotePages.length > 0) {
     pages = remotePages;
   } else if (isScanned) {
     pages = placeholderPages(Math.max(1, pageCount));
@@ -178,23 +158,20 @@ function parseBook(value: unknown): ParsedBook | null {
 
   const book: Book = {
     id,
-    title: text(raw.title) || local?.title || id,
-    author: text(raw.author) || local?.author || "Anonim",
-    year: number(raw.year) || local?.year || new Date().getFullYear(),
-    genre: normalizeGenre(raw.genre ?? local?.genre),
-    synopsis:
-      text(raw.synopsis) || local?.synopsis || "Sinopsis belum tersedia.",
-    palette: parsePalette(raw, local?.palette),
-    motif: parseMotif(raw.motif, local?.motif),
+    title: text(raw.title) || id,
+    author: text(raw.author) || "Anonim",
+    year: number(raw.year) || new Date().getFullYear(),
+    genre: normalizeGenre(raw.genre),
+    synopsis: text(raw.synopsis) || "Sinopsis belum tersedia.",
+    palette: parsePalette(raw),
+    motif: parseMotif(raw.motif),
     thumbnail_url: thumbnailOf(raw) || undefined,
-    drive_file_id: text(raw.drive_file_id) || local?.drive_file_id || "",
+    drive_file_id: text(raw.drive_file_id) || "",
     is_scanned: isScanned,
-    page_offset: has(raw, "page_offset")
-      ? number(raw.page_offset)
-      : (local?.page_offset ?? 0),
-    toc: Array.isArray(raw.toc) ? parseToc(raw.toc) : (local?.toc ?? []),
+    page_offset: has(raw, "page_offset") ? number(raw.page_offset) : 0,
+    toc: Array.isArray(raw.toc) ? parseToc(raw.toc) : [],
     pages,
-    featured: bool(raw.featured) || local?.featured || false,
+    featured: bool(raw.featured),
   };
 
   return {

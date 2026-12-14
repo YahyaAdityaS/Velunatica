@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
+import { Suspense, type ReactNode } from "react";
 import {
   Bricolage_Grotesque,
   Instrument_Sans,
   Newsreader,
 } from "next/font/google";
 import { LibraryProvider } from "@/lib/store";
-import { getCatalog } from "@/lib/catalog";
+import { getCatalog, type Catalog } from "@/lib/catalog";
 import { CatalogProvider } from "@/components/catalog-provider";
+import { AppShellSkeleton } from "@/components/skeletons";
+import { CatalogUnavailable } from "@/components/catalog-unavailable";
 import "./globals.css";
 
 const bricolage = Bricolage_Grotesque({
@@ -40,6 +43,7 @@ export const metadata: Metadata = {
   applicationName: "Velunatica",
   keywords: [
     "Velunatica",
+    "velunatica",
     "ruang baca pribadi",
     "digital reader",
     "rak buku digital",
@@ -123,11 +127,9 @@ const themeScript = `
 })();
 `;
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
-}: Readonly<{ children: React.ReactNode }>) {
-  const catalog = await getCatalog();
-
+}: Readonly<{ children: ReactNode }>) {
   return (
     <html
       lang="id"
@@ -139,13 +141,33 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-dvh bg-bg font-sans text-fg antialiased">
-        <CatalogProvider
-          books={catalog.books}
-          featuredBookId={catalog.featuredBookId}
-        >
-          <LibraryProvider>{children}</LibraryProvider>
-        </CatalogProvider>
+        <Suspense fallback={<AppShellSkeleton />}>
+          <CatalogGate>{children}</CatalogGate>
+        </Suspense>
       </body>
     </html>
+  );
+}
+
+/**
+ * Resolves the catalog inside a Suspense boundary so a cold load streams the
+ * wireframe shell instead of prerendering (or briefly showing) demo books.
+ */
+async function CatalogGate({ children }: { children: ReactNode }) {
+  let catalog: Catalog;
+
+  try {
+    catalog = await getCatalog();
+  } catch {
+    return <CatalogUnavailable />;
+  }
+
+  return (
+    <CatalogProvider
+      books={catalog.books}
+      featuredBookId={catalog.featuredBookId}
+    >
+      <LibraryProvider>{children}</LibraryProvider>
+    </CatalogProvider>
   );
 }
