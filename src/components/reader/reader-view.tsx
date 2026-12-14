@@ -37,7 +37,7 @@ import { PaperPage } from "./paper-page";
 import styles from "./reader.module.css";
 
 type Flip = { dir: "next" | "prev"; from: number; to: number };
-type DrawerId = "toc" | "penanda" | "stabilo";
+type DrawerId = "toc" | "penanda" | "catatan";
 type SelectionMenu = {
   x: number;
   y: number;
@@ -539,7 +539,7 @@ export function ReaderView({
       });
       setSelMenu(null);
       window.getSelection()?.removeAllRanges();
-      showToast("Stabilo disimpan");
+      showToast("Catatan disimpan");
     },
     [addHighlight, book.id, selMenu, showToast],
   );
@@ -636,13 +636,9 @@ export function ReaderView({
     }
     window.dispatchEvent(new Event(MARKS_EVENT));
     showToast(
-      book.is_scanned
-        ? next
-          ? "Catatan ditampilkan di halaman"
-          : "Catatan disembunyikan dari halaman"
-        : next
-          ? "Stabilo ditampilkan di halaman"
-          : "Stabilo disembunyikan dari halaman",
+      next
+        ? "Catatan ditampilkan di halaman"
+        : "Catatan disembunyikan dari halaman",
     );
   };
 
@@ -764,9 +760,7 @@ export function ReaderView({
       ? "Daftar isi"
       : drawer === "penanda"
         ? "Daftar penanda"
-        : book.is_scanned
-          ? "Daftar catatan halaman"
-          : "Daftar stabilo";
+        : "Daftar catatan";
 
   return (
     <div
@@ -858,10 +852,10 @@ export function ReaderView({
               ) : (
                 <button
                   type="button"
-                  onClick={() => openDrawer("stabilo")}
+                  onClick={() => openDrawer("catatan")}
                   className="icon-btn size-9"
-                  aria-label="Daftar stabilo"
-                  title="Daftar stabilo"
+                  aria-label="Daftar catatan"
+                  title="Daftar catatan"
                 >
                   <Highlighter size={17} />
                 </button>
@@ -1094,7 +1088,7 @@ export function ReaderView({
               : "translate(-50%, -100%)",
           }}
           role="toolbar"
-          aria-label="Pilih warna stabilo"
+          aria-label="Pilih warna catatan"
         >
           {highlightColors.map((color) => (
             <button
@@ -1104,7 +1098,7 @@ export function ReaderView({
               style={{ background: color.value }}
               onClick={() => applyHighlight(color.value)}
               title={color.name}
-              aria-label={`Stabilo ${color.name}`}
+              aria-label={`Catatan ${color.name}`}
             />
           ))}
           <span className={styles.menuDivider} aria-hidden />
@@ -1191,8 +1185,8 @@ export function ReaderView({
                   { id: "toc", label: "Daftar Isi" },
                   { id: "penanda", label: "Penanda" },
                   {
-                    id: "stabilo",
-                    label: book.is_scanned ? "Catatan" : "Stabilo",
+                    id: "catatan",
+                    label: "Catatan",
                   },
                 ] as const
               ).map((item) => (
@@ -1220,12 +1214,10 @@ export function ReaderView({
               ))}
             </div>
 
-            {drawerTab === "stabilo" ? (
+            {drawerTab === "catatan" ? (
               <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-2.5">
                 <p className="text-[11.5px] text-muted">
-                  {book.is_scanned
-                    ? "Catatan di halaman buku"
-                    : "Stabilo di halaman buku"}
+                  Catatan di halaman buku
                 </p>
                 <button
                   type="button"
@@ -1234,12 +1226,8 @@ export function ReaderView({
                   onClick={toggleMarks}
                   aria-label={
                     showMarks
-                      ? `Sembunyikan ${
-                          book.is_scanned ? "catatan" : "stabilo"
-                        } dari halaman`
-                      : `Tampilkan ${
-                          book.is_scanned ? "catatan" : "stabilo"
-                        } di halaman`
+                      ? "Sembunyikan catatan dari halaman"
+                      : "Tampilkan catatan di halaman"
                   }
                   title={
                     showMarks
@@ -1409,9 +1397,7 @@ export function ReaderView({
                 )
               ) : bookHighlights.length === 0 ? (
                 <div className="mx-2 mt-6 rounded-[18px] border border-dashed border-line-strong px-5 py-10 text-center">
-                  <p className="font-display text-lg">
-                    {book.is_scanned ? "Belum ada catatan" : "Belum ada stabilo"}
-                  </p>
+                  <p className="font-display text-lg">Belum ada catatan</p>
                   <p className="mx-auto mt-2 max-w-[34ch] text-[13px] leading-relaxed text-muted">
                     {book.is_scanned
                       ? "Tekan ikon catatan di bilah atas untuk menandai halaman dan menyimpan catatan singkat."
@@ -1458,18 +1444,10 @@ export function ReaderView({
                         type="button"
                         onClick={() => {
                           removeHighlight(book.id, highlight.id);
-                          showToast(
-                            highlight.type === "page_pin"
-                              ? "Catatan dihapus"
-                              : "Stabilo dihapus",
-                          );
+                          showToast("Catatan dihapus");
                         }}
                         className="icon-btn mt-0.5 size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                        aria-label={`Hapus ${
-                          highlight.type === "page_pin"
-                            ? "catatan"
-                            : "stabilo"
-                        } di halaman ${highlight.page}`}
+                        aria-label={`Hapus catatan di halaman ${highlight.page}`}
                       >
                         <Trash size={13} />
                       </button>
@@ -1486,9 +1464,7 @@ export function ReaderView({
                   : "Daftar isi belum tersedia"
                 : drawerTab === "penanda"
                   ? `${bookBookmarks.length} penanda tersimpan`
-                  : `${bookHighlights.length} ${
-                      book.is_scanned ? "catatan halaman" : "kutipan distabilo"
-                    }`}
+                  : `${bookHighlights.length} catatan`}
             </div>
           </motion.aside>
         ) : null}
@@ -1612,7 +1588,7 @@ export function ReaderView({
               <p className="mx-auto mt-3 max-w-[34ch] text-[13.5px] leading-relaxed text-muted">
                 {book.is_scanned
                   ? "Semua penanda dan catatan halaman tetap tersimpan. Kamu bisa kembali kapan saja."
-                  : "Semua penanda dan stabilo tetap tersimpan. Kamu bisa kembali kapan saja."}
+                  : "Semua penanda dan catatan tetap tersimpan. Kamu bisa kembali kapan saja."}
               </p>
               <div className="mt-7 flex flex-col gap-2 sm:flex-row sm:justify-center">
                 <button

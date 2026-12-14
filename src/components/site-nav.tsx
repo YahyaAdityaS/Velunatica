@@ -17,7 +17,7 @@ import { ThemeToggle } from "./theme-toggle";
 
 const links = [
   { href: "/", label: "Pustaka" },
-  { href: "/#stabilo", label: "Stabilo" },
+  { href: "/#catatan", label: "Catatan" },
   { href: "/#tentang", label: "Tentang" },
 ];
 
@@ -26,7 +26,7 @@ export function SiteNav() {
   const { syncStatus } = useLibrary();
   const [searchOpen, setSearchOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
-  const [stabiloActive, setStabiloActive] = useState(false);
+  const [catatanActive, setCatatanActive] = useState(false);
   const [tentangActive, setTentangActive] = useState(false);
 
   const SyncIcon =
@@ -57,22 +57,23 @@ export function SiteNav() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Track whether the "Stabilo terakhir" or "Tentang & FAQ" section is in the
-  // reading band so the matching nav item lights up while scrolling.
+  // Highlight the nav item for the section currently crossing the top of the
+  // reading area. Picking the last section that has passed the anchor line
+  // keeps "Catatan" active while scrolling toward "Tentang".
   useEffect(() => {
     if (pathname !== "/") return;
 
     let frame = 0;
-    const inBand = (id: string) => {
-      const section = document.getElementById(id);
-      if (!section) return false;
-      const rect = section.getBoundingClientRect();
-      const viewport = window.innerHeight;
-      return rect.top < viewport * 0.62 && rect.bottom > viewport * 0.38;
-    };
+    const ANCHOR_LINE = 150;
     const update = () => {
-      setStabiloActive(inBand("stabilo"));
-      setTentangActive(inBand("tentang"));
+      let active: string | null = null;
+      for (const id of ["catatan", "tentang"]) {
+        const section = document.getElementById(id);
+        if (!section) continue;
+        if (section.getBoundingClientRect().top <= ANCHOR_LINE) active = id;
+      }
+      setCatatanActive(active === "catatan");
+      setTentangActive(active === "tentang");
     };
 
     const onScroll = () => {
@@ -112,9 +113,9 @@ export function SiteNav() {
           {links.map((link) => {
             const active =
               link.href === "/"
-                ? pathname === "/" && !stabiloActive && !tentangActive
-                : link.href === "/#stabilo"
-                  ? pathname === "/" && stabiloActive && !tentangActive
+                ? pathname === "/" && !catatanActive && !tentangActive
+                : link.href === "/#catatan"
+                  ? pathname === "/" && catatanActive && !tentangActive
                   : link.href === "/#tentang"
                     ? pathname === "/" && tentangActive
                     : pathname === link.href;

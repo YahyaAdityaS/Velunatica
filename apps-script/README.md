@@ -145,5 +145,5 @@ Sheet state
 - Kunci sinkron dibuat dari dialog awan di navigasi. Kunci yang sama dipakai di
   perangkat lain.
 - `saved`, tema aplikasi, dan tema kertas tetap lokal.
-- Bookmark dan stabilo yang dihapus memakai tombstone agar tidak muncul lagi
+- Bookmark dan catatan yang dihapus memakai tombstone agar tidak muncul lagi
   di perangkat lain.

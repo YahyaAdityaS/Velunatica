@@ -138,7 +138,7 @@ export default async function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="min-h-[100dvh] bg-bg font-sans text-fg antialiased">
+      <body className="min-h-dvh bg-bg font-sans text-fg antialiased">
         <CatalogProvider
           books={catalog.books}
           featuredBookId={catalog.featuredBookId}

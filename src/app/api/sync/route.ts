@@ -132,7 +132,7 @@ export async function POST(request: NextRequest) {
       {
         ok: false,
         error:
-          "Data sinkron terlalu besar. Hapus beberapa stabilo lama lalu coba lagi.",
+          "Data sinkron terlalu besar. Hapus beberapa catatan lama lalu coba lagi.",
       },
       { status: 413 },
     );

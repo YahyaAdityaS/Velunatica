@@ -148,7 +148,7 @@ export function SyncDialog({
                     Sinkron antar perangkat
                   </p>
                   <p className="text-[12px] text-muted">
-                    Progres, penanda, dan stabilo.
+                    Progres, penanda, dan catatan.
                   </p>
                 </div>
               </div>

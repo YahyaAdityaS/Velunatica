@@ -36,7 +36,7 @@ function TypeTag({ type }: { type: Highlight["type"] }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.13em]">
       {isPin ? <NotePencil size={11} /> : <Highlighter size={11} />}
-      {isPin ? "Catatan halaman" : "Stabilo"}
+      {isPin ? "Catatan halaman" : "Catatan"}
     </span>
   );
 }
@@ -137,17 +137,17 @@ export function LatestHighlights() {
 
   if (latest.length === 0) return null;
 
-  const notesHref = `/buku/${latest[0].bookId}?tab=stabilo`;
+  const notesHref = `/buku/${latest[0].bookId}?tab=catatan`;
 
   return (
     <section
-      id="stabilo"
+      id="catatan"
       className="mx-auto mt-24 w-full max-w-[1400px] scroll-mt-28 px-5 sm:px-8"
     >
       <div className="flex items-end justify-between gap-6">
         <div>
           <h2 className="display text-[clamp(1.9rem,3vw,2.6rem)]">
-            Stabilo terakhir
+            Catatan terakhir
           </h2>
           <p className="mt-2 text-sm text-muted">
             Kutipan dan catatan halaman yang kamu tandai, tersimpan rapi.

@@ -21,7 +21,7 @@ import type { Book } from "@/lib/types";
 import { Book3D } from "@/components/book-3d";
 import { PagePreview } from "@/components/book/page-preview";
 
-type TabId = "ringkasan" | "penanda" | "stabilo";
+type TabId = "ringkasan" | "penanda" | "catatan";
 
 const POINTER_QUERY = "(hover: hover) and (pointer: fine)";
 
@@ -38,7 +38,7 @@ function pointerFineSnapshot() {
 const tabs: { id: TabId; label: string }[] = [
   { id: "ringkasan", label: "Ringkasan" },
   { id: "penanda", label: "Penanda" },
-  { id: "stabilo", label: "Stabilo" },
+  { id: "catatan", label: "Catatan" },
 ];
 
 function readingMinutes(book: Book) {
@@ -74,7 +74,7 @@ export function BookDetailView({
   } = useLibrary();
   const [tab, setTab] = useState<TabId>(initialTab);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
-  const [stabiloPreviewPage, setStabiloPreviewPage] = useState<number | null>(
+  const [catatanPreviewPage, setCatatanPreviewPage] = useState<number | null>(
     null,
   );
   const pointerFine = useSyncExternalStore(
@@ -118,8 +118,8 @@ export function BookDetailView({
   const openingParagraph =
     firstParagraph && firstParagraph !== openingLead ? firstParagraph : null;
   const previewTarget = previewPage ?? bookBookmarks[0] ?? null;
-  const stabiloPreviewTarget =
-    stabiloPreviewPage ?? bookHighlights[0]?.page ?? null;
+  const catatanPreviewTarget =
+    catatanPreviewPage ?? bookHighlights[0]?.page ?? null;
   const isSaved = saved.includes(book.id);
   const related = books.filter((item) => item.id !== book.id).slice(0, 4);
 
@@ -274,7 +274,7 @@ export function BookDetailView({
             const count =
               item.id === "penanda"
                 ? bookBookmarks.length
-                : item.id === "stabilo"
+                : item.id === "catatan"
                   ? bookHighlights.length
                   : null;
             return (
@@ -476,7 +476,7 @@ export function BookDetailView({
                 )
               ) : null}
 
-              {tab === "stabilo" ? (
+              {tab === "catatan" ? (
                 bookHighlights.length === 0 ? (
                   <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
                     <p className="font-display text-lg">
@@ -485,7 +485,7 @@ export function BookDetailView({
                     <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
                       {book.is_scanned
                         ? "Tandai halaman pada buku pindai untuk menyimpan catatan singkat. Semua catatan akan muncul di sini."
-                        : "Pilih teks di halaman baca, lalu tentukan warna. Semua stabilo akan muncul di sini."}
+                        : "Pilih teks di halaman baca, lalu tentukan warna. Semua catatan akan muncul di sini."}
                     </p>
                     <Link
                       href={`/baca/${book.id}`}
@@ -503,15 +503,15 @@ export function BookDetailView({
                           const isPin = highlight.type === "page_pin";
                           const active =
                             pointerFine &&
-                            stabiloPreviewTarget === highlight.page;
+                            catatanPreviewTarget === highlight.page;
                           return (
                             <li
                               key={highlight.id}
                               onMouseEnter={() =>
-                                setStabiloPreviewPage(highlight.page)
+                                setCatatanPreviewPage(highlight.page)
                               }
                               onFocus={() =>
-                                setStabiloPreviewPage(highlight.page)
+                                setCatatanPreviewPage(highlight.page)
                               }
                               className={`group relative flex gap-4 rounded-[20px] border bg-surface p-5 transition-colors ${
                                 active
@@ -532,7 +532,7 @@ export function BookDetailView({
                                     : "text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted"
                                 }
                               >
-                                {isPin ? "Catatan halaman" : "Stabilo"}
+                                {isPin ? "Catatan halaman" : "Catatan"}
                               </p>
                               <p
                                 className={
@@ -564,9 +564,7 @@ export function BookDetailView({
                                 removeHighlight(book.id, highlight.id)
                               }
                               className="icon-btn absolute right-3 top-3 z-10 size-8 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                              aria-label={`Hapus ${
-                                isPin ? "catatan" : "stabilo"
-                              } di halaman ${highlight.page}`}
+                              aria-label={`Hapus catatan di halaman ${highlight.page}`}
                             >
                               <Trash size={13} />
                             </button>
@@ -587,33 +585,33 @@ export function BookDetailView({
                     {pointerFine ? (
                       <aside
                         className="hidden lg:block"
-                        aria-label="Pratinjau halaman stabilo"
+                        aria-label="Pratinjau halaman catatan"
                       >
                         <div className="sticky top-28">
                           <div className="flex items-baseline justify-between gap-3">
                             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
                               Pratinjau
                             </p>
-                            {stabiloPreviewTarget ? (
+                            {catatanPreviewTarget ? (
                               <p className="text-[11.5px] tabular-nums text-muted">
                                 {pageLabel(
-                                  stabiloPreviewTarget,
+                                  catatanPreviewTarget,
                                   book.page_offset,
                                 )}
                               </p>
                             ) : null}
                           </div>
                           <div className="mt-3">
-                            {stabiloPreviewTarget ? (
+                            {catatanPreviewTarget ? (
                               <PagePreview
                                 book={book}
-                                pageNumber={stabiloPreviewTarget}
+                                pageNumber={catatanPreviewTarget}
                               />
                             ) : null}
                           </div>
-                          {stabiloPreviewTarget ? (
+                          {catatanPreviewTarget ? (
                             <Link
-                              href={`/baca/${book.id}?page=${stabiloPreviewTarget}`}
+                              href={`/baca/${book.id}?page=${catatanPreviewTarget}`}
                               className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-medium text-fg transition-colors hover:text-accent"
                             >
                               Buka halaman

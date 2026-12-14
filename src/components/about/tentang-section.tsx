@@ -19,7 +19,7 @@ const features = [
   },
   {
     index: "02",
-    title: "Penanda & stabilo",
+    title: "Penanda & catatan",
     body: "Simpan halaman, kutipan, dan catatan pendek. Semuanya tersimpan per buku dan bisa dibuka lagi kapan saja.",
   },
   {
@@ -195,9 +195,9 @@ export function TentangSection() {
   return (
     <section
       id="tentang"
-      className="mx-auto mt-24 w-full max-w-[1400px] scroll-mt-28 px-5 sm:px-8"
+      className="mx-auto mt-24 w-full max-w-350 scroll-mt-28 px-5 sm:px-8"
     >
-      <header className="max-w-[820px]">
+      <header className="max-w-205">
         <p className="meta">Tentang Velunatica</p>
         <h2 className="display mt-3 text-[clamp(2.2rem,4vw,3.4rem)]">
           Tentang &amp; FAQ
@@ -232,7 +232,7 @@ export function TentangSection() {
               {active ? (
                 <motion.span
                   layoutId="tentang-tab-underline"
-                  className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-accent"
+                  className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-accent"
                   transition={{ type: "spring", stiffness: 320, damping: 32 }}
                 />
               ) : null}

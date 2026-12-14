@@ -20,10 +20,10 @@ export function SiteShell({ children }: { children: ReactNode }) {
               Pustaka
             </Link>
             <Link
-              href="/#stabilo"
+              href="/#catatan"
               className="transition-colors hover:text-fg"
             >
-              Stabilo
+              Catatan
             </Link>
             <Link href="/#tentang" className="transition-colors hover:text-fg">
               Tentang

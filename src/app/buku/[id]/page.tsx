@@ -6,11 +6,11 @@ import { BookDetailView } from "@/components/book/book-detail-view";
 
 export const instant = false;
 
-type TabId = "ringkasan" | "penanda" | "stabilo";
+type TabId = "ringkasan" | "penanda" | "catatan";
 
 function normalizeTab(value: string | string[] | undefined): TabId {
   const tab = Array.isArray(value) ? value[0] : value;
-  return tab === "penanda" || tab === "stabilo" ? tab : "ringkasan";
+  return tab === "penanda" || tab === "catatan" ? tab : "ringkasan";
 }
 
 export async function generateMetadata({
