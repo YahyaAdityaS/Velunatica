@@ -25,6 +25,9 @@ export function SiteShell({ children }: { children: ReactNode }) {
             >
               Stabilo
             </Link>
+            <Link href="/#tentang" className="transition-colors hover:text-fg">
+              Tentang
+            </Link>
             <span className="tabular-nums">2026</span>
           </div>
         </div>

@@ -18,6 +18,7 @@ import { ThemeToggle } from "./theme-toggle";
 const links = [
   { href: "/", label: "Pustaka" },
   { href: "/#stabilo", label: "Stabilo" },
+  { href: "/#tentang", label: "Tentang" },
 ];
 
 export function SiteNav() {
@@ -26,6 +27,7 @@ export function SiteNav() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [stabiloActive, setStabiloActive] = useState(false);
+  const [tentangActive, setTentangActive] = useState(false);
 
   const SyncIcon =
     syncStatus === "synced"
@@ -55,23 +57,22 @@ export function SiteNav() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Track whether the "Stabilo terakhir" section is in the reading band so
-  // the matching nav item lights up while scrolling the library.
+  // Track whether the "Stabilo terakhir" or "Tentang & FAQ" section is in the
+  // reading band so the matching nav item lights up while scrolling.
   useEffect(() => {
     if (pathname !== "/") return;
 
     let frame = 0;
-    const update = () => {
-      const section = document.getElementById("stabilo");
-      if (!section) {
-        setStabiloActive(false);
-        return;
-      }
+    const inBand = (id: string) => {
+      const section = document.getElementById(id);
+      if (!section) return false;
       const rect = section.getBoundingClientRect();
       const viewport = window.innerHeight;
-      setStabiloActive(
-        rect.top < viewport * 0.62 && rect.bottom > viewport * 0.38,
-      );
+      return rect.top < viewport * 0.62 && rect.bottom > viewport * 0.38;
+    };
+    const update = () => {
+      setStabiloActive(inBand("stabilo"));
+      setTentangActive(inBand("tentang"));
     };
 
     const onScroll = () => {
@@ -110,8 +111,13 @@ export function SiteNav() {
         <div className="ml-4 hidden items-center gap-1 sm:flex">
           {links.map((link) => {
             const active =
-              pathname === "/" &&
-              (link.href === "/" ? !stabiloActive : stabiloActive);
+              link.href === "/"
+                ? pathname === "/" && !stabiloActive && !tentangActive
+                : link.href === "/#stabilo"
+                  ? pathname === "/" && stabiloActive && !tentangActive
+                  : link.href === "/#tentang"
+                    ? pathname === "/" && tentangActive
+                    : pathname === link.href;
             return (
               <Link
                 key={link.href}

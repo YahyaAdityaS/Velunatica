@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import {
@@ -18,6 +19,8 @@ import {
   CaretLeft,
   CaretRight,
   Check,
+  Eye,
+  EyeSlash,
   Highlighter,
   ListBullets,
   NotePencil,
@@ -50,6 +53,25 @@ const paperOptions = [
 ] as const;
 
 const CHROME_DELAY = 3200;
+const MARKS_KEY = "velunatica:reader:marks";
+const MARKS_EVENT = "velunatica:reader:marks-change";
+
+function subscribeMarks(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(MARKS_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(MARKS_EVENT, callback);
+  };
+}
+
+function marksSnapshot() {
+  try {
+    return window.localStorage.getItem(MARKS_KEY) !== "hidden";
+  } catch {
+    return true;
+  }
+}
 
 function pageElementOf(node: Node): HTMLElement | null {
   const element =
@@ -112,6 +134,13 @@ export function ReaderView({
   const [toast, setToast] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
+  // Marks visibility is a per-device reading preference, so it deliberately
+  // stays out of the synced library and is read through an external store.
+  const showMarks = useSyncExternalStore(
+    subscribeMarks,
+    marksSnapshot,
+    () => true,
+  );
 
   const flipLock = useRef(false);
   const appliedLayout = useRef(false);
@@ -598,6 +627,25 @@ export function ReaderView({
     showToast(isBookmarked ? "Penanda dihapus" : "Penanda ditambahkan");
   };
 
+  const toggleMarks = () => {
+    const next = !showMarks;
+    try {
+      window.localStorage.setItem(MARKS_KEY, next ? "shown" : "hidden");
+    } catch {
+      // Ignore storage errors; the preference still applies this session.
+    }
+    window.dispatchEvent(new Event(MARKS_EVENT));
+    showToast(
+      book.is_scanned
+        ? next
+          ? "Catatan ditampilkan di halaman"
+          : "Catatan disembunyikan dari halaman"
+        : next
+          ? "Stabilo ditampilkan di halaman"
+          : "Stabilo disembunyikan dari halaman",
+    );
+  };
+
   /* ---------------------------- keyboard ----------------------------- */
 
   useEffect(() => {
@@ -677,10 +725,12 @@ export function ReaderView({
   const rightThickness = 18 - leftThickness;
 
   const textHighlightsFor = (index: number) =>
-    textHighlights.filter((highlight) => highlight.page === index + 1);
+    showMarks
+      ? textHighlights.filter((highlight) => highlight.page === index + 1)
+      : [];
 
   const pinsFor = (index: number) =>
-    pagePins.filter((pin) => pin.page === index + 1);
+    showMarks ? pagePins.filter((pin) => pin.page === index + 1) : [];
 
   const isMarked = (index: number) =>
     (bookmarks[book.id] ?? []).includes(index + 1);
@@ -1169,6 +1219,45 @@ export function ReaderView({
                 </button>
               ))}
             </div>
+
+            {drawerTab === "stabilo" ? (
+              <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-2.5">
+                <p className="text-[11.5px] text-muted">
+                  {book.is_scanned
+                    ? "Catatan di halaman buku"
+                    : "Stabilo di halaman buku"}
+                </p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showMarks}
+                  onClick={toggleMarks}
+                  aria-label={
+                    showMarks
+                      ? `Sembunyikan ${
+                          book.is_scanned ? "catatan" : "stabilo"
+                        } dari halaman`
+                      : `Tampilkan ${
+                          book.is_scanned ? "catatan" : "stabilo"
+                        } di halaman`
+                  }
+                  title={
+                    showMarks
+                      ? "Sembunyikan dari halaman"
+                      : "Tampilkan di halaman"
+                  }
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] font-medium transition-colors",
+                    showMarks
+                      ? "border-line-strong bg-surface-2 text-fg"
+                      : "border-line text-muted hover:text-fg",
+                  )}
+                >
+                  {showMarks ? <Eye size={13} /> : <EyeSlash size={13} />}
+                  {showMarks ? "Tampil" : "Sembunyi"}
+                </button>
+              </div>
+            ) : null}
 
             <div className="flex-1 overflow-y-auto px-3 py-3">
               {drawerTab === "toc" ? (

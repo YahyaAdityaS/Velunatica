@@ -74,6 +74,9 @@ export function BookDetailView({
   } = useLibrary();
   const [tab, setTab] = useState<TabId>(initialTab);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
+  const [stabiloPreviewPage, setStabiloPreviewPage] = useState<number | null>(
+    null,
+  );
   const pointerFine = useSyncExternalStore(
     subscribePointerFine,
     pointerFineSnapshot,
@@ -115,6 +118,8 @@ export function BookDetailView({
   const openingParagraph =
     firstParagraph && firstParagraph !== openingLead ? firstParagraph : null;
   const previewTarget = previewPage ?? bookBookmarks[0] ?? null;
+  const stabiloPreviewTarget =
+    stabiloPreviewPage ?? bookHighlights[0]?.page ?? null;
   const isSaved = saved.includes(book.id);
   const related = books.filter((item) => item.id !== book.id).slice(0, 4);
 
@@ -423,8 +428,8 @@ export function BookDetailView({
                                     {preview}
                                   </span>
                                 </span>
-                                <span className="mt-1 flex shrink-0 items-center gap-1 text-[11.5px] text-muted transition-colors group-hover:text-fg">
-                                  Buka
+                                <span className="mt-1 flex shrink-0 items-center gap-1 text-[11.5px] text-muted transition-colors group-hover:text-accent">
+                                  Buka halaman
                                   <ArrowRight size={12} />
                                 </span>
                               </Link>
@@ -472,34 +477,48 @@ export function BookDetailView({
               ) : null}
 
               {tab === "stabilo" ? (
-                <div>
-                  {bookHighlights.length === 0 ? (
-                    <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
-                      <p className="font-display text-lg">
-                        Belum ada catatan
-                      </p>
-                      <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
-                        {book.is_scanned
-                          ? "Tandai halaman pada buku pindai untuk menyimpan catatan singkat. Semua catatan akan muncul di sini."
-                          : "Pilih teks di halaman baca, lalu tentukan warna. Semua stabilo akan muncul di sini."}
-                      </p>
-                      <Link
-                        href={`/baca/${book.id}`}
-                        className="btn btn-ghost mt-5"
-                      >
-                        <Highlighter size={16} />
-                        Mulai menandai
-                      </Link>
-                    </div>
-                  ) : (
-                    <ul className="grid gap-4 md:grid-cols-2">
-                      {bookHighlights.map((highlight) => {
-                        const isPin = highlight.type === "page_pin";
-                        return (
-                          <li
-                            key={highlight.id}
-                            className="group relative flex gap-4 rounded-[20px] border border-line bg-surface p-5"
-                          >
+                bookHighlights.length === 0 ? (
+                  <div className="rounded-[20px] border border-dashed border-line-strong px-6 py-12 text-center">
+                    <p className="font-display text-lg">
+                      Belum ada catatan
+                    </p>
+                    <p className="mx-auto mt-2 max-w-[42ch] text-sm text-muted">
+                      {book.is_scanned
+                        ? "Tandai halaman pada buku pindai untuk menyimpan catatan singkat. Semua catatan akan muncul di sini."
+                        : "Pilih teks di halaman baca, lalu tentukan warna. Semua stabilo akan muncul di sini."}
+                    </p>
+                    <Link
+                      href={`/baca/${book.id}`}
+                      className="btn btn-ghost mt-5"
+                    >
+                      <Highlighter size={16} />
+                      Mulai menandai
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-12">
+                    <div className="min-w-0">
+                      <ul className="grid gap-4 md:grid-cols-2">
+                        {bookHighlights.map((highlight) => {
+                          const isPin = highlight.type === "page_pin";
+                          const active =
+                            pointerFine &&
+                            stabiloPreviewTarget === highlight.page;
+                          return (
+                            <li
+                              key={highlight.id}
+                              onMouseEnter={() =>
+                                setStabiloPreviewPage(highlight.page)
+                              }
+                              onFocus={() =>
+                                setStabiloPreviewPage(highlight.page)
+                              }
+                              className={`group relative flex gap-4 rounded-[20px] border bg-surface p-5 transition-colors ${
+                                active
+                                  ? "border-line-strong bg-surface-2/70"
+                                  : "border-line hover:border-line-strong"
+                              }`}
+                            >
                             <span
                               aria-hidden
                               className="w-[3px] shrink-0 self-stretch rounded-full"
@@ -526,33 +545,86 @@ export function BookDetailView({
                                   ? highlight.note || "Tanpa catatan."
                                   : `“${highlight.text}”`}
                               </p>
-                              <div className="mt-3 flex items-center justify-between gap-3">
-                                <Link
-                                  href={`/baca/${book.id}?page=${highlight.page}`}
-                                  className="text-[11.5px] text-muted transition-colors hover:text-fg"
-                                >
+                              <div className="-mr-2 mt-3 flex items-center justify-between gap-3">
+                                <span className="text-[11.5px] tabular-nums text-muted">
                                   {pageLabel(highlight.page, book.page_offset)}
-                                </Link>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    removeHighlight(book.id, highlight.id)
-                                  }
-                                  className="icon-btn size-7 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                                  aria-label={`Hapus ${
-                                    isPin ? "catatan" : "stabilo"
-                                  } di halaman ${highlight.page}`}
-                                >
-                                  <Trash size={13} />
-                                </button>
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-fg transition-colors group-hover:text-accent">
+                                  Buka halaman
+                                  <ArrowRight
+                                    size={12}
+                                    className="transition-transform duration-300 group-hover:translate-x-0.5"
+                                  />
+                                </span>
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removeHighlight(book.id, highlight.id)
+                              }
+                              className="icon-btn absolute right-3 top-3 z-10 size-8 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                              aria-label={`Hapus ${
+                                isPin ? "catatan" : "stabilo"
+                              } di halaman ${highlight.page}`}
+                            >
+                              <Trash size={13} />
+                            </button>
+                            <Link
+                              href={`/baca/${book.id}?page=${highlight.page}`}
+                              className="absolute inset-0 rounded-[20px]"
+                              aria-label={`Buka ${book.title} di ${pageLabel(
+                                highlight.page,
+                                book.page_offset,
+                              )}`}
+                            />
                           </li>
                         );
-                      })}
-                    </ul>
-                  )}
-                </div>
+                        })}
+                      </ul>
+                    </div>
+
+                    {pointerFine ? (
+                      <aside
+                        className="hidden lg:block"
+                        aria-label="Pratinjau halaman stabilo"
+                      >
+                        <div className="sticky top-28">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
+                              Pratinjau
+                            </p>
+                            {stabiloPreviewTarget ? (
+                              <p className="text-[11.5px] tabular-nums text-muted">
+                                {pageLabel(
+                                  stabiloPreviewTarget,
+                                  book.page_offset,
+                                )}
+                              </p>
+                            ) : null}
+                          </div>
+                          <div className="mt-3">
+                            {stabiloPreviewTarget ? (
+                              <PagePreview
+                                book={book}
+                                pageNumber={stabiloPreviewTarget}
+                              />
+                            ) : null}
+                          </div>
+                          {stabiloPreviewTarget ? (
+                            <Link
+                              href={`/baca/${book.id}?page=${stabiloPreviewTarget}`}
+                              className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-medium text-fg transition-colors hover:text-accent"
+                            >
+                              Buka halaman
+                              <ArrowRight size={12} />
+                            </Link>
+                          ) : null}
+                        </div>
+                      </aside>
+                    ) : null}
+                  </div>
+                  )
               ) : null}
             </motion.div>
           </AnimatePresence>
