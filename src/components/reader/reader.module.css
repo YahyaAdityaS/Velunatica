@@ -4,6 +4,9 @@
   --paper-muted: #74685a;
   --book-shadow: rgba(0, 0, 0, 0.82);
   --book-shadow-soft: rgba(0, 0, 0, 0.55);
+  /* Keep the scaled book's visual overflow from widening the page. */
+  overflow: hidden;
+  overflow: clip;
 }
 
 :global([data-theme="light"]) .reader {
@@ -68,6 +71,11 @@
   align-items: center;
   justify-content: center;
   padding: 86px 10px 104px;
+  /* Clip the magnified book here so it can never expand the page's
+     scrollable area on touch devices. Fixed chrome lives outside the
+     stage, so nothing floating is affected. */
+  overflow: hidden;
+  overflow: clip;
 }
 
 .bookWrap {
@@ -106,6 +114,14 @@
 
 .book[data-magnify="true"]:active {
   cursor: grabbing;
+}
+
+/* While magnified the whole stage owns touch gestures, not just the book:
+   starting a drag on the desk margins must not trigger browser
+   pinch/double-tap zoom either. */
+.reader[data-magnify="true"] .stage {
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .book[data-magnify="true"] .paper,

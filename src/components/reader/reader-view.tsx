@@ -10,7 +10,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ChangeEvent, CSSProperties, FormEvent } from "react";
+import type {
+  ChangeEvent,
+  CSSProperties,
+  FormEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   ArrowsInSimple,
   ArrowsOutSimple,
@@ -210,9 +215,12 @@ export function ReaderView({
   useEffect(() => {
     mountedAt.current = performance.now();
     const previous = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
     return () => {
       document.body.style.overflow = previous;
+      document.body.style.overscrollBehavior = previousOverscroll;
     };
   }, []);
 
@@ -445,6 +453,21 @@ export function ReaderView({
     titleEl.style.setProperty("--title-clip-l", pct(b.left - t.left, t.width));
   }, []);
 
+  // Release stage pointer capture on up/cancel, guarded so system
+  // interruptions (notifications, gesture takeover) can't strand it.
+  const releaseStageCapture = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      const el = event.currentTarget;
+      if (!el.hasPointerCapture(event.pointerId)) return;
+      try {
+        el.releasePointerCapture(event.pointerId);
+      } catch {
+        // Pointer already released by the browser.
+      }
+    },
+    [],
+  );
+
   const trackMagnifyFocus = useCallback(
     (clientX: number, clientY: number) => {
       const frame =
@@ -493,7 +516,9 @@ export function ReaderView({
   // The focal frame is measured from the untransformed wrapper, so it must be
   // refreshed whenever the stage changes size (rotation, resize, fullscreen).
   // While magnified, a rAF loop also keeps the title clip in sync with the
-  // scaled book — including during the zoom transition and chrome slide.
+  // scaled book — including during the zoom transition and chrome slide —
+  // and re-measures the frame each frame so address-bar show/hide (dvh
+  // changes on touch devices) never leaves the focal mapping stale.
   useEffect(() => {
     if (!magnify) return;
     const measure = () => {
@@ -502,14 +527,28 @@ export function ReaderView({
     };
     measure();
     window.addEventListener("resize", measure);
+    // iOS Safari pinch gestures are not covered by touch-action; block
+    // them at the source while magnified so the page itself never zooms.
+    const preventGesture = (event: Event) => event.preventDefault();
+    window.addEventListener("gesturestart", preventGesture, {
+      passive: false,
+    });
+    window.addEventListener("gesturechange", preventGesture, {
+      passive: false,
+    });
+    window.addEventListener("gestureend", preventGesture, { passive: false });
     let raf = 0;
     const loop = () => {
+      measure();
       applyMagnifyTitleClip();
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => {
       window.removeEventListener("resize", measure);
+      window.removeEventListener("gesturestart", preventGesture);
+      window.removeEventListener("gesturechange", preventGesture);
+      window.removeEventListener("gestureend", preventGesture);
       cancelAnimationFrame(raf);
       if (magnifyRaf.current !== null) {
         cancelAnimationFrame(magnifyRaf.current);
@@ -1119,12 +1158,30 @@ export function ReaderView({
         className={styles.stage}
         onPointerDown={(event) => {
           setSelMenu(null);
-          if (magnify) trackMagnifyFocus(event.clientX, event.clientY);
+          if (magnify) {
+            // Fresh frame for this gesture (address bar may have moved
+            // the stage since the last measurement).
+            magnifyFrame.current =
+              bookWrapRef.current?.getBoundingClientRect() ?? null;
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } catch {
+              // Capture is best-effort; tracking still works without it.
+            }
+            trackMagnifyFocus(event.clientX, event.clientY);
+          }
         }}
         onPointerMove={(event) => {
           if (magnify) trackMagnifyFocus(event.clientX, event.clientY);
         }}
-        onPointerUp={handleSelection}
+        onPointerUp={(event) => {
+          releaseStageCapture(event);
+          handleSelection();
+        }}
+        onPointerCancel={releaseStageCapture}
+        onContextMenu={(event) => {
+          if (magnify) event.preventDefault();
+        }}
       >
         <motion.div
           ref={bookWrapRef}
@@ -1382,7 +1439,7 @@ export function ReaderView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             transition={{ duration: 0.22 }}
-            className="pointer-events-none fixed bottom-24 left-1/2 z-[47] -translate-x-1/2 rounded-full border border-line-strong bg-surface px-4 py-2 text-[12.5px] font-medium text-fg shadow-[0_16px_36px_-22px_var(--shadow-ink)]"
+            className="pointer-events-none fixed inset-x-0 bottom-24 z-[47] mx-auto w-fit max-w-[86vw] rounded-2xl border border-line-strong bg-surface px-4 py-2.5 text-center text-[12.5px] font-medium leading-snug text-fg shadow-[0_16px_36px_-22px_var(--shadow-ink)]"
             role="status"
           >
             {toast}
