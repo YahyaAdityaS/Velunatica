@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowsClockwise,
   ArrowCounterClockwise,
@@ -10,7 +11,6 @@ import {
   CloudCheck,
   CloudSlash,
   HardDrives,
-  Heart,
   Key,
   MoonStars,
   Sun,
@@ -54,21 +54,6 @@ const THEME_OPTIONS: {
       "Latar kertas terang dengan tinta gelap untuk pencahayaan terang.",
   },
 ];
-
-const GRATITUDE_ITEMS = [
-  {
-    title: "Tuhan Yang Maha Esa",
-    body: "Atas segala nikmat, ketenangan, dan waktu untuk membaca pelan-pelan.",
-  },
-  {
-    title: "Penulis, penerbit & penyedia berkas",
-    body: "Atas karya, cerita, dan arsip yang membuat ruang baca ini hidup.",
-  },
-  {
-    title: "Pembuat Velunatica",
-    body: "Dibangun dan dirawat perlahan sebagai ruang baca pribadi by noolinee.",
-  },
-] as const;
 
 /* Shared surface + action styles so every card keeps the same rhythm. */
 const CARD = "panel p-5 sm:p-7";
@@ -425,9 +410,9 @@ function SyncSection() {
   };
 
   return (
-    <section className={CARD} aria-label="Sinkron antar perangkat">
+    <section className={`${CARD} xl:flex-1`} aria-label="Sinkron antar perangkat">
       <SectionHeader
-        index={2}
+        index={3}
         icon={<CloudArrowUp size={19} weight="bold" />}
         title="Sinkron Antar Perangkat"
         description="Selaraskan posisi bacaan, penanda, dan catatan antar perangkat lewat kunci sinkron yang sama."
@@ -705,7 +690,7 @@ function ThemeSection() {
   return (
     <section className={`${CARD} xl:grow`} aria-label="Tema aplikasi">
       <SectionHeader
-        index={3}
+        index={2}
         icon={<MoonStars size={19} weight="bold" />}
         title="Tema Aplikasi"
         description="Pilih mode tampilan global untuk seluruh antarmuka ruang baca."
@@ -764,77 +749,73 @@ function ThemeSection() {
   );
 }
 
-/* ------------------------------ Terima kasih ----------------------------- */
-
-function GratitudeSection() {
-  return (
-    <section className={CARD} aria-label="Terima kasih">
-      <SectionHeader
-        index={4}
-        icon={<Heart size={19} weight="bold" />}
-        title="Terima Kasih"
-      />
-
-      <ul className="mt-3 max-w-[48ch] space-y-2.5">
-        {GRATITUDE_ITEMS.map((item) => (
-          <li
-            key={item.title}
-            className="text-[12px] leading-normal text-muted"
-          >
-            <strong className="font-display text-[12.5px] font-semibold tracking-[-0.01em] text-fg">
-              {item.title}
-            </strong>
-            {" — "}
-            {item.body}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 /* --------------------------------- page --------------------------------- */
 
 export function SettingsView() {
+  const reduceMotion = useReducedMotion();
+  const rise = (delay: number, y: number, duration: number) => ({
+    // Keep the initial style deterministic for SSR; reduced motion only
+    // shortens the transition to zero so hydration never mismatches.
+    initial: { opacity: 0, y },
+    animate: { opacity: 1, y: 0 },
+    transition: reduceMotion
+      ? { duration: 0, delay: 0 }
+      : {
+          duration,
+          delay,
+          ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
+        },
+  });
+
   return (
     <section className="mx-auto w-full max-w-[1400px] px-5 pt-10 pb-6 sm:px-8 sm:pt-16">
-      <header className="max-w-[780px]">
+      <motion.header
+        {...rise(0, 12, 0.5)}
+        className="max-w-[780px]"
+      >
         <p className="meta">Pengaturan web</p>
         <h1 className="display mt-3 text-[clamp(2.3rem,5vw,3.6rem)]">
           Ruang baca, sesuai ritmemu.
         </h1>
         <p className="mt-4 max-w-[56ch] text-sm leading-relaxed text-muted sm:text-[15px]">
-          Atur waktu baca, sinkronisasi antar perangkat, dan tema tampilan
+          Atur waktu baca, tema tampilan, dan sinkronisasi antar perangkat
           Velunatica dalam satu tempat.
         </p>
-      </header>
+      </motion.header>
 
-      {/* Mobile/tablet keep 01 → 02 → 03 → 04 via flex order: both column
-          wrappers are `display: contents` below xl, so their children become
-          direct flex items of this stack. From xl (≥1280px) up each wrapper
-          becomes an independent flex column (7fr left for 01 + 03, 5fr right
-          for 02 + 04) with a fixed 24px gap and no spanning grid rows, so card
-          04 follows card 02's real height. The grid keeps default stretch:
-          when dynamic card 02 makes the right column taller, card 03 grows
-          (via `grow`, not `flex-1`) to end flush with card 04; when the left
-          column is taller, card 03 keeps its natural height and card 04 keeps
-          its breathing room above. */}
+      {/* Mobile/tablet keep 01 → 02 → 03 via flex order: both column wrappers
+          are `display: contents` below xl, so their children become direct
+          flex items of this stack. From xl (≥1280px) up each wrapper becomes
+          an independent flex column (7fr left for 01 + 02, 5fr right for 03)
+          with a fixed 24px gap. The grid keeps default stretch so the bottom
+          edges of 02 and 03 always meet: when the left column is taller, card
+          03 (xl:flex-1) grows to match card 02; when the dynamic sync card is
+          taller, card 02 (xl:grow) stretches to match card 03. Content stays
+          top-anchored inside both panels. Animation wrappers use opacity and
+          translate only, with no theme-dependent keys, so switching themes
+          never remounts or replays the entrance. */}
       <div className="mt-9 flex flex-col gap-5 sm:gap-6 xl:grid xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] xl:gap-6">
         <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
-          <div className="order-1 xl:min-w-0">
+          <motion.div
+            {...rise(0.06, 16, 0.42)}
+            className="order-1 xl:min-w-0"
+          >
             <ReadingTimeSection />
-          </div>
-          <div className="order-3 xl:flex xl:min-w-0 xl:flex-col xl:grow">
+          </motion.div>
+          <motion.div
+            {...rise(0.11, 16, 0.42)}
+            className="order-2 xl:flex xl:min-w-0 xl:flex-col xl:grow"
+          >
             <ThemeSection />
-          </div>
+          </motion.div>
         </div>
         <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
-          <div className="order-2 xl:min-w-0">
+          <motion.div
+            {...rise(0.16, 16, 0.42)}
+            className="order-3 xl:flex xl:min-w-0 xl:flex-col xl:grow"
+          >
             <SyncSection />
-          </div>
-          <div className="order-4 xl:min-w-0">
-            <GratitudeSection />
-          </div>
+          </motion.div>
         </div>
       </div>
     </section>
