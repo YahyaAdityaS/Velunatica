@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCatalog } from "@/components/catalog-provider";
 import { statusOf } from "@/lib/books";
 import { genreShortLabel } from "@/lib/genres";
 import { useLibrary } from "@/lib/store";
 import { BookCover } from "./book-cover";
+
+const SEARCH_RESULT_LIMIT = 10;
 
 export function SearchDialog({
   open,
@@ -19,11 +22,24 @@ export function SearchDialog({
 }) {
   const { progress } = useLibrary();
   const { books } = useCatalog();
+  const router = useRouter();
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Array<HTMLAnchorElement | null>>([]);
+
+  // Reset the highlighted row whenever the dialog is opened again. This is
+  // the render-phase state adjustment pattern: the previous `open` value is
+  // tracked so no effect-driven reset (or theme-dependent remount) is needed.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setActiveIndex(0);
+  }
 
   const close = useCallback(() => {
     setQuery("");
+    setActiveIndex(0);
     onClose();
   }, [onClose]);
 
@@ -52,6 +68,61 @@ export function SearchDialog({
         .includes(term),
     );
   }, [query, books]);
+
+  // Only the dropdown is capped; `results`/`books` stay complete for counts
+  // and the main catalog/shelf keeps using the full data set untouched.
+  const visibleResults = useMemo(
+    () => results.slice(0, SEARCH_RESULT_LIMIT),
+    [results],
+  );
+  const isTruncated = results.length > SEARCH_RESULT_LIMIT;
+  const clampedActiveIndex =
+    visibleResults.length === 0
+      ? 0
+      : Math.min(activeIndex, visibleResults.length - 1);
+  const activeBook = visibleResults[clampedActiveIndex];
+
+  // Keep the highlighted row visible inside the scrollable list when it is
+  // moved with the keyboard (focus itself stays in the input).
+  useEffect(() => {
+    if (!open || visibleResults.length === 0) return;
+    itemRefs.current[clampedActiveIndex]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [open, clampedActiveIndex, visibleResults.length]);
+
+  const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (visibleResults.length === 0) return;
+      setActiveIndex((prev) =>
+        Math.min(
+          Math.min(prev, visibleResults.length - 1) + 1,
+          visibleResults.length - 1,
+        ),
+      );
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (visibleResults.length === 0) return;
+      setActiveIndex((prev) =>
+        Math.max(Math.min(prev, visibleResults.length - 1) - 1, 0),
+      );
+    } else if (event.key === "Enter") {
+      // This handler lives on the input only. When focus is on a result
+      // <Link>, Enter keeps its native activation and never reaches this
+      // branch, so navigation cannot fire twice. Activating the active link
+      // reuses its normal click navigation (which also closes the dialog).
+      event.preventDefault();
+      if (!activeBook) return;
+      const activeLink = itemRefs.current[clampedActiveIndex];
+      if (activeLink) {
+        activeLink.click();
+      } else {
+        router.push(`/buku/${activeBook.id}`);
+        close();
+      }
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -87,10 +158,20 @@ export function SearchDialog({
               <input
                 ref={inputRef}
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={handleInputKeyDown}
                 placeholder="Cari judul, penulis, atau genre"
                 className="h-14 w-full bg-transparent text-[15px] text-fg outline-none placeholder:text-muted focus-visible:outline-none"
                 aria-label="Kata kunci pencarian"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="search-results-list"
+                aria-activedescendant={
+                  activeBook ? `search-result-${activeBook.id}` : undefined
+                }
               />
               <button
                 type="button"
@@ -113,18 +194,28 @@ export function SearchDialog({
                   </p>
                 </div>
               ) : (
-                <ul>
-                  {results.map((book) => {
+                <ul id="search-results-list">
+                  {visibleResults.map((book, index) => {
                     const entry = progress[book.id];
                     const page = entry?.currentPage ?? 0;
                     const total = entry?.totalPages ?? book.pages.length;
                     const status = statusOf(book, page, total);
+                    const isActive = index === clampedActiveIndex;
                     return (
                       <li key={book.id}>
                         <Link
+                          ref={(el) => {
+                            itemRefs.current[index] = el;
+                          }}
+                          id={`search-result-${book.id}`}
                           href={`/buku/${book.id}`}
                           onClick={close}
-                          className="flex items-center gap-4 rounded-[16px] px-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+                          onMouseEnter={() => setActiveIndex(index)}
+                          onFocus={() => setActiveIndex(index)}
+                          aria-current={isActive ? "true" : undefined}
+                          className={`flex items-center gap-4 rounded-[16px] px-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 ${
+                            isActive ? "bg-surface-2" : ""
+                          }`}
                         >
                           <div className="h-[58px] w-[40px] shrink-0">
                             <BookCover book={book} />
@@ -152,11 +243,13 @@ export function SearchDialog({
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-[11px] text-muted">
-              <span>
-                {results.length} dari {books.length} buku
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line px-4 py-2.5 text-[11px] leading-relaxed text-muted">
+              <span className="min-w-0 flex-1">
+                {isTruncated
+                  ? `Menampilkan ${visibleResults.length} dari ${results.length} hasil — ketik lebih spesifik untuk menyaring`
+                  : `${results.length} dari ${books.length} buku`}
               </span>
-              <span className="flex items-center gap-2">
+              <span className="flex shrink-0 items-center gap-2">
                 <span className="kbd">Esc</span>
                 untuk menutup
               </span>
