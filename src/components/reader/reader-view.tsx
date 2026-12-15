@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ChangeEvent, FormEvent } from "react";
+import type { ChangeEvent, CSSProperties, FormEvent } from "react";
 import {
   ArrowsInSimple,
   ArrowsOutSimple,
@@ -23,7 +23,10 @@ import {
   EyeSlash,
   Highlighter,
   ListBullets,
+  MagnifyingGlassPlus,
+  Minus,
   NotePencil,
+  Plus,
   Trash,
   X,
 } from "@phosphor-icons/react";
@@ -53,8 +56,23 @@ const paperOptions = [
 ] as const;
 
 const CHROME_DELAY = 3200;
+const MAG_MIN = 1.5;
+const MAG_MAX = 2.5;
+const MAG_STEP = 0.25;
 const MARKS_KEY = "velunatica:reader:marks";
 const MARKS_EVENT = "velunatica:reader:marks-change";
+
+function zoomLabel(zoom: number) {
+  return `${zoom.toFixed(2).replace(/\.?0+$/, "")}×`;
+}
+
+function clearTitleClip(el: HTMLElement | null) {
+  if (!el) return;
+  el.style.removeProperty("--title-clip-t");
+  el.style.removeProperty("--title-clip-r");
+  el.style.removeProperty("--title-clip-b");
+  el.style.removeProperty("--title-clip-l");
+}
 
 function subscribeMarks(callback: () => void) {
   window.addEventListener("storage", callback);
@@ -134,6 +152,8 @@ export function ReaderView({
   const [toast, setToast] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
+  const [magnify, setMagnify] = useState(false);
+  const [magnifyZoom, setMagnifyZoom] = useState(2);
   // Marks visibility is a per-device reading preference, so it deliberately
   // stays out of the synced library and is read through an external store.
   const showMarks = useSyncExternalStore(
@@ -148,6 +168,12 @@ export function ReaderView({
   const mountedAt = useRef(0);
   const hideTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const bookRef = useRef<HTMLDivElement>(null);
+  const bookWrapRef = useRef<HTMLDivElement>(null);
+  const bookTitleRef = useRef<HTMLDivElement>(null);
+  const magnifyFrame = useRef<DOMRect | null>(null);
+  const magnifyPoint = useRef({ x: 50, y: 50 });
+  const magnifyRaf = useRef<number | null>(null);
 
   const pinned =
     Boolean(drawer) || Boolean(selMenu) || pinOpen || endOpen || closing;
@@ -210,6 +236,13 @@ export function ReaderView({
     toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
+  const resetMagnify = useCallback(() => {
+    setMagnify(false);
+    setMagnifyZoom(2);
+    magnifyFrame.current = null;
+    clearTitleClip(bookTitleRef.current);
+  }, []);
+
   useEffect(() => {
     pinnedRef.current = pinned;
     if (pinned) {
@@ -251,6 +284,7 @@ export function ReaderView({
   // closing state: reopening it would instantly close again and bounce back
   // to the overview. Reset the closing session on hide instead.
   useLayoutEffect(() => {
+    const titleEl = bookTitleRef.current;
     return () => {
       const wasClosing = closingRef.current;
       setClosing(false);
@@ -262,6 +296,10 @@ export function ReaderView({
       setPinNote("");
       setJumpValue("");
       setToast(null);
+      setMagnify(false);
+      setMagnifyZoom(2);
+      magnifyFrame.current = null;
+      clearTitleClip(titleEl);
       if (!wasClosing) return;
       const target = clamp(
         initialPageRef.current ?? Math.max(progressRef.current, 1),
@@ -374,6 +412,112 @@ export function ReaderView({
     }
   }, []);
 
+  /* ---------------------------- magnify ------------------------------ */
+
+  const applyMagnifyOrigin = useCallback(() => {
+    const el = bookRef.current;
+    if (!el) return;
+    el.style.setProperty("--mag-x", `${magnifyPoint.current.x}%`);
+    el.style.setProperty("--mag-y", `${magnifyPoint.current.y}%`);
+  }, []);
+
+  // Clip the paper-ink title layer to the part of the title block covered
+  // by the scaled book, so text over paper uses paper ink while the part
+  // still over the desk keeps the normal chrome color.
+  const applyMagnifyTitleClip = useCallback(() => {
+    const titleEl = bookTitleRef.current;
+    const bookEl = bookRef.current;
+    if (!titleEl || !bookEl) return;
+    const t = titleEl.getBoundingClientRect();
+    const b = bookEl.getBoundingClientRect();
+    if (t.width === 0 || t.height === 0) return;
+    const pct = (value: number, size: number) =>
+      `${clamp((value / size) * 100, 0, 100)}%`;
+    titleEl.style.setProperty("--title-clip-t", pct(b.top - t.top, t.height));
+    titleEl.style.setProperty(
+      "--title-clip-r",
+      pct(t.right - b.right, t.width),
+    );
+    titleEl.style.setProperty(
+      "--title-clip-b",
+      pct(t.bottom - b.bottom, t.height),
+    );
+    titleEl.style.setProperty("--title-clip-l", pct(b.left - t.left, t.width));
+  }, []);
+
+  const trackMagnifyFocus = useCallback(
+    (clientX: number, clientY: number) => {
+      const frame =
+        magnifyFrame.current ?? bookWrapRef.current?.getBoundingClientRect();
+      if (!frame) return;
+      magnifyFrame.current = frame;
+      magnifyPoint.current = {
+        x: clamp(((clientX - frame.left) / frame.width) * 100, 0, 100),
+        y: clamp(((clientY - frame.top) / frame.height) * 100, 0, 100),
+      };
+      if (magnifyRaf.current !== null) return;
+      magnifyRaf.current = requestAnimationFrame(() => {
+        magnifyRaf.current = null;
+        applyMagnifyOrigin();
+      });
+    },
+    [applyMagnifyOrigin],
+  );
+
+  const toggleMagnify = useCallback(() => {
+    wakeChrome();
+    const next = !magnify;
+    if (next) {
+      magnifyPoint.current = { x: 50, y: 50 };
+      magnifyFrame.current =
+        bookWrapRef.current?.getBoundingClientRect() ?? null;
+      // The book is still at scale 1 here, so recentring the origin is
+      // invisible and the zoom-in transition starts from the middle.
+      applyMagnifyOrigin();
+      setSelMenu(null);
+      window.getSelection()?.removeAllRanges();
+      showToast("Mode perbesar — geser untuk menjelajah");
+    } else {
+      magnifyFrame.current = null;
+      clearTitleClip(bookTitleRef.current);
+    }
+    setMagnify(next);
+  }, [applyMagnifyOrigin, magnify, showToast, wakeChrome]);
+
+  const stepMagnifyZoom = useCallback((delta: number) => {
+    setMagnifyZoom((zoom) =>
+      clamp(Number((zoom + delta).toFixed(2)), MAG_MIN, MAG_MAX),
+    );
+  }, []);
+
+  // The focal frame is measured from the untransformed wrapper, so it must be
+  // refreshed whenever the stage changes size (rotation, resize, fullscreen).
+  // While magnified, a rAF loop also keeps the title clip in sync with the
+  // scaled book — including during the zoom transition and chrome slide.
+  useEffect(() => {
+    if (!magnify) return;
+    const measure = () => {
+      magnifyFrame.current =
+        bookWrapRef.current?.getBoundingClientRect() ?? null;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    let raf = 0;
+    const loop = () => {
+      applyMagnifyTitleClip();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      window.removeEventListener("resize", measure);
+      cancelAnimationFrame(raf);
+      if (magnifyRaf.current !== null) {
+        cancelAnimationFrame(magnifyRaf.current);
+        magnifyRaf.current = null;
+      }
+    };
+  }, [magnify, mobile, applyMagnifyTitleClip]);
+
   /* ---------------------------- closing ------------------------------ */
 
   const closeBook = useCallback(() => {
@@ -384,8 +528,9 @@ export function ReaderView({
     setDrawer(null);
     setPinOpen(false);
     setEndOpen(false);
+    resetMagnify();
     setClosing(true);
-  }, [closing]);
+  }, [closing, resetMagnify]);
 
   useEffect(() => {
     if (!closing) return;
@@ -551,8 +696,9 @@ export function ReaderView({
     setDrawer(null);
     setPinNote("");
     setPinOpen(true);
+    resetMagnify();
     wakeChrome();
-  }, [wakeChrome]);
+  }, [resetMagnify, wakeChrome]);
 
   const savePin = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -580,9 +726,10 @@ export function ReaderView({
       setDrawer(tab);
       setSelMenu(null);
       setPinOpen(false);
+      resetMagnify();
       wakeChrome();
     },
-    [wakeChrome],
+    [resetMagnify, wakeChrome],
   );
 
   const jumpToPage = useCallback(
@@ -666,6 +813,7 @@ export function ReaderView({
         else if (selMenu) setSelMenu(null);
         else if (drawer) setDrawer(null);
         else if (endOpen) setEndOpen(false);
+        else if (magnify) resetMagnify();
         else closeBook();
       }
       wakeChrome();
@@ -679,6 +827,8 @@ export function ReaderView({
     drawer,
     pinOpen,
     endOpen,
+    magnify,
+    resetMagnify,
     closeBook,
     wakeChrome,
   ]);
@@ -766,6 +916,7 @@ export function ReaderView({
     <div
       className={styles.reader}
       data-paper={paperTheme}
+      data-magnify={magnify}
       onPointerMove={wakeChrome}
       onPointerDown={wakeChrome}
     >
@@ -790,13 +941,34 @@ export function ReaderView({
             Tutup Buku
           </button>
 
-          <div className="hidden min-w-0 text-center sm:block">
+          <div
+            ref={bookTitleRef}
+            className={cn(
+              styles.bookTitle,
+              "hidden min-w-0 text-center sm:block",
+            )}
+          >
             <p className="truncate font-display text-[15px] font-semibold tracking-[-0.02em]">
               {book.title}
             </p>
             <p className="truncate text-[11px] text-muted">
               {book.author}
             </p>
+            <div className={styles.bookTitleInk} aria-hidden="true">
+              <p
+                className={cn(
+                  styles.bookTitleInkMain,
+                  "truncate font-display text-[15px] font-semibold tracking-[-0.02em]",
+                )}
+              >
+                {book.title}
+              </p>
+              <p
+                className={cn(styles.bookTitleInkSub, "truncate text-[11px]")}
+              >
+                {book.author}
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-1">
@@ -832,12 +1004,18 @@ export function ReaderView({
               </button>
               <button
                 type="button"
-                onClick={() => openDrawer("penanda")}
-                className="icon-btn size-9"
-                aria-label="Daftar penanda"
-                title="Daftar penanda"
+                onClick={toggleMagnify}
+                aria-pressed={magnify}
+                className={cn(
+                  "icon-btn size-9",
+                  magnify && "bg-accent-soft text-accent",
+                )}
+                aria-label={
+                  magnify ? "Matikan mode perbesar" : "Perbesar buku"
+                }
+                title={magnify ? "Matikan perbesar" : "Perbesar buku"}
               >
-                <BookmarkSimple size={17} />
+                <MagnifyingGlassPlus size={17} />
               </button>
               {book.is_scanned ? (
                 <button
@@ -882,13 +1060,74 @@ export function ReaderView({
         </div>
       </div>
 
+      {/* magnify zoom controls — aligned to the toolbar container above */}
+      <div className="pointer-events-none fixed inset-x-0 top-[62px] z-40 px-3 sm:top-[70px] sm:px-5">
+        <div className="mx-auto flex max-w-[1400px] justify-end">
+          <AnimatePresence>
+            {magnify ? (
+              <motion.div
+                key="magnify-controls"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                role="group"
+                aria-label="Kontrol perbesar"
+                className="glass pointer-events-auto flex items-center gap-1 rounded-full p-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => stepMagnifyZoom(-MAG_STEP)}
+                  disabled={magnifyZoom <= MAG_MIN}
+                  className="icon-btn size-8 disabled:opacity-35"
+                  aria-label="Perkecil"
+                  title="Perkecil"
+                >
+                  <Minus size={14} weight="bold" />
+                </button>
+                <span className="min-w-[42px] text-center text-[12px] font-semibold tabular-nums text-fg">
+                  {zoomLabel(magnifyZoom)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepMagnifyZoom(MAG_STEP)}
+                  disabled={magnifyZoom >= MAG_MAX}
+                  className="icon-btn size-8 disabled:opacity-35"
+                  aria-label="Perbesar"
+                  title="Perbesar"
+                >
+                  <Plus size={14} weight="bold" />
+                </button>
+                <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+                <button
+                  type="button"
+                  onClick={toggleMagnify}
+                  className="icon-btn size-8"
+                  aria-label="Keluar mode perbesar"
+                  title="Keluar mode perbesar"
+                >
+                  <X size={14} weight="bold" />
+                </button>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </div>
+      </div>
+
       {/* book */}
       <div
         className={styles.stage}
-        onPointerDown={() => setSelMenu(null)}
+        onPointerDown={(event) => {
+          setSelMenu(null);
+          if (magnify) trackMagnifyFocus(event.clientX, event.clientY);
+        }}
+        onPointerMove={(event) => {
+          if (magnify) trackMagnifyFocus(event.clientX, event.clientY);
+        }}
         onPointerUp={handleSelection}
       >
         <motion.div
+          ref={bookWrapRef}
           className={styles.bookWrap}
           data-mobile={mobile}
           animate={
@@ -901,7 +1140,18 @@ export function ReaderView({
             ease: [0.4, 0, 0.2, 1],
           }}
         >
-          <div className={styles.book}>
+          <div
+            ref={bookRef}
+            className={styles.book}
+            data-magnify={magnify}
+            style={
+              magnify
+                ? ({
+                    "--mag-scale": magnifyZoom,
+                  } as CSSProperties)
+                : undefined
+            }
+          >
             <div className={styles.spread}>
               {mobile ? (
                 renderPage(leftIndex, "single")
@@ -999,13 +1249,21 @@ export function ReaderView({
 
       <button
         type="button"
-        className={cn(styles.zone, styles.zoneLeft)}
+        className={cn(
+          styles.zone,
+          styles.zoneLeft,
+          magnify && "pointer-events-none",
+        )}
         onClick={handlePrev}
         aria-label="Halaman sebelumnya"
       />
       <button
         type="button"
-        className={cn(styles.zone, styles.zoneRight)}
+        className={cn(
+          styles.zone,
+          styles.zoneRight,
+          magnify && "pointer-events-none",
+        )}
         onClick={handleNext}
         aria-label="Halaman berikutnya"
       />

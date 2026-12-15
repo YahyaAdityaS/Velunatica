@@ -65,7 +65,7 @@ export default function NotFound() {
         <span className="sr-only">404</span>
 
         <h1 className="display mt-7 text-[clamp(1.85rem,3.4vw,2.8rem)]">
-          Halaman ini tidak ada di rak.
+          Halaman ini tidak ada.
         </h1>
         <p className="mx-auto mt-4 max-w-[46ch] text-[15px] leading-relaxed text-muted">
           Tautannya mungkin salah, atau halaman sudah dipindahkan. Kembali ke

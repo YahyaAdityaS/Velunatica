@@ -11,6 +11,23 @@
   --book-shadow-soft: rgba(67, 49, 31, 0.22);
 }
 
+/* Paper ink at reader level so chrome text can match the paper theme
+   (the page-level values live on .paper below). */
+.reader[data-paper="original"] {
+  --paper-ink: #221b14;
+  --paper-muted: #75695b;
+}
+
+.reader[data-paper="sepia"] {
+  --paper-ink: #3a2a17;
+  --paper-muted: #7c6545;
+}
+
+.reader[data-paper="malam"] {
+  --paper-ink: #efe6d7;
+  --paper-muted: #a39887;
+}
+
 .desk {
   position: fixed;
   inset: 0;
@@ -69,10 +86,76 @@
   width: 100%;
   aspect-ratio: 1.47 / 1;
   transform-style: preserve-3d;
+  transform-origin: var(--mag-x, 50%) var(--mag-y, 50%);
+  transition: transform 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .bookWrap[data-mobile="true"] .book {
   aspect-ratio: 0.7 / 1;
+}
+
+/* ---------------- magnify ---------------- */
+
+.book[data-magnify="true"] {
+  transform: scale(var(--mag-scale, 2));
+  transform-origin: var(--mag-x, 50%) var(--mag-y, 50%);
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+}
+
+.book[data-magnify="true"]:active {
+  cursor: grabbing;
+}
+
+.book[data-magnify="true"] .paper,
+.book[data-magnify="true"] .paper * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.book[data-magnify="true"] .paper {
+  cursor: inherit;
+}
+
+/* Page-stack edges and shadow sit outside the scaled book, so they would
+   cut across the zoomed page — hide them while magnified. */
+.reader[data-magnify="true"] .topEdge,
+.reader[data-magnify="true"] .bottomEdge,
+.reader[data-magnify="true"] .bookShadow {
+  opacity: 0;
+}
+
+/* ---------------- magnified title ----------------
+   The ink layer mirrors the chrome title block exactly and is clipped to
+   the part covered by the scaled book (vars set from JS each frame), so
+   the title/author stay readable over light paper while magnified. */
+.bookTitle {
+  position: relative;
+}
+
+.bookTitleInk {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+  clip-path: inset(
+    var(--title-clip-t, 100%) var(--title-clip-r, 100%)
+      var(--title-clip-b, 100%) var(--title-clip-l, 100%)
+  );
+}
+
+.reader[data-magnify="true"] .bookTitleInk {
+  opacity: 1;
+}
+
+.bookTitleInkMain {
+  color: var(--paper-ink);
+}
+
+.bookTitleInkSub {
+  color: var(--paper-muted);
 }
 
 .spread {
@@ -171,6 +254,12 @@
   );
   filter: blur(18px);
   pointer-events: none;
+}
+
+.topEdge,
+.bottomEdge,
+.bookShadow {
+  transition: opacity 200ms ease;
 }
 
 /* ---------------- paper ---------------- */
