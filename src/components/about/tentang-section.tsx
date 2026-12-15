@@ -27,6 +27,11 @@ const features = [
     title: "Sinkron antar perangkat",
     body: "Posisi bacaan, bookmark, dan catatan mengikuti sesi yang sama, dari laptop sampai ponsel.",
   },
+  {
+    index: "04",
+    title: "Tampilan halaman bersih",
+    body: "Arsip pilihan dikurasi untuk meminimalkan watermark atau gangguan visual pada halaman, sehingga teks tetap jelas dan nyaman dibaca.",
+  },
 ];
 
 const faqs = [
