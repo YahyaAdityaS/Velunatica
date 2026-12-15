@@ -3,6 +3,9 @@ import type { BookGenre } from "./genres";
 export type AppTheme = "light" | "dark";
 export type PaperTheme = "original" | "sepia" | "malam";
 
+/** 0 means the break reminder is off. */
+export type ReadingReminderMinutes = 0 | 15 | 25 | 30 | 45 | 60;
+
 export type CoverMotif =
   | "sun"
   | "wave"
@@ -112,6 +115,10 @@ export type SyncMeta = {
 export type LibraryState = LibraryData & {
   appTheme: AppTheme;
   paperTheme: PaperTheme;
+  /** Local-only reading timer preferences and total (never synced). */
+  readingTimerEnabled?: boolean;
+  readingReminderMinutes?: ReadingReminderMinutes;
+  readingTotalMs?: number;
   sync?: SyncMeta;
 };
 

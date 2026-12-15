@@ -125,6 +125,22 @@ export function getPdfPageCanvas(fileId: string, pageNumber: number) {
   );
 }
 
+/** Snapshot of the in-memory PDF caches (used by the settings page). */
+export function getPdfCacheStats() {
+  return { documents: documents.size, pages: pages.size };
+}
+
+/**
+ * Drops the in-memory PDF document and page caches. Rendered canvases already
+ * held by mounted components keep working; future requests simply refetch.
+ */
+export function clearPdfCache() {
+  const cleared = getPdfCacheStats();
+  documents.clear();
+  pages.clear();
+  return cleared;
+}
+
 /** Warms the document and the next few pages without blocking the reader. */
 export function preloadPdfPages(fileId: string, pageNumbers: number[]) {
   const id = fileId.trim();

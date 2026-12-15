@@ -13,7 +13,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
         <div className="flex flex-col gap-4 pt-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-baseline gap-4">
             <Logo />
-            <p className="text-[13px] text-muted">Ruang baca pribadi — udangkeeju</p>
+            <p className="text-[13px] text-muted">Ruang baca pribadi</p>
           </div>
           <div className="flex items-center gap-5 text-[12px] text-muted">
             <Link href="/" className="transition-colors hover:text-fg">
@@ -28,6 +28,13 @@ export function SiteShell({ children }: { children: ReactNode }) {
             <Link href="/#tentang" className="transition-colors hover:text-fg">
               Tentang
             </Link>
+            <Link
+              href="/pengaturan"
+              className="transition-colors hover:text-fg"
+            >
+              Pengaturan
+            </Link>
+            <span className="tabular-nums">|</span>
             <span className="tabular-nums">2026</span>
           </div>
         </div>

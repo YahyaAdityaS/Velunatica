@@ -19,10 +19,12 @@ import type {
   HighlightType,
   LibraryState,
   PaperTheme,
+  ReadingReminderMinutes,
   SyncMeta,
   SyncSnapshot,
 } from "./types";
 import { clamp } from "./utils";
+import { clearPdfCache, getPdfCacheStats } from "./pdf";
 
 export const STATE_KEY = "velunatica:state:v1";
 export const SYNC_KEY = "velunatica:sync-key";
@@ -30,6 +32,13 @@ export const SYNC_KEY = "velunatica:sync-key";
 const LEGACY_LIBRARY_KEY = "velunatica:library:v1";
 const LEGACY_APP_THEME_KEY = "velunatica:app-theme";
 const LEGACY_PAPER_THEME_KEY = "velunatica:paper-theme";
+
+/** Pre-v1 keys that are safe to drop once the v1 state exists. */
+export const LEGACY_STORAGE_KEYS = [
+  LEGACY_LIBRARY_KEY,
+  LEGACY_APP_THEME_KEY,
+  LEGACY_PAPER_THEME_KEY,
+] as const;
 
 const SYNC_DEBOUNCE_MS = 1500;
 const MIN_SYNC_KEY_LENGTH = 16;
@@ -54,7 +63,17 @@ type LibraryContextValue = {
   saved: string[];
   highlights: BookHighlights;
   toggleAppTheme: () => void;
+  setAppTheme: (theme: AppTheme) => void;
   setPaperTheme: (theme: PaperTheme) => void;
+  readingTimerEnabled: boolean;
+  readingReminderMinutes: ReadingReminderMinutes;
+  readingTotalMs: number;
+  setReadingTimerEnabled: (enabled: boolean) => void;
+  setReadingReminderMinutes: (minutes: ReadingReminderMinutes) => void;
+  addReadingMs: (deltaMs: number) => void;
+  resetReadingTotal: () => void;
+  /** Bumps when local reading time is reset so the reader restarts its reminder interval. */
+  readingResetNonce: number;
   setProgress: (
     bookId: string,
     currentPage: number,
@@ -78,6 +97,143 @@ const LibraryContext = createContext<LibraryContextValue | null>(null);
 
 function isPaperTheme(value: unknown): value is PaperTheme {
   return value === "original" || value === "sepia" || value === "malam";
+}
+
+const READING_REMINDER_CHOICES: readonly ReadingReminderMinutes[] = [
+  0, 15, 25, 30, 45, 60,
+];
+
+function normalizeReadingReminder(value: unknown): ReadingReminderMinutes {
+  if (
+    typeof value === "number" &&
+    (READING_REMINDER_CHOICES as readonly number[]).includes(value)
+  ) {
+    return value as ReadingReminderMinutes;
+  }
+  return 0;
+}
+
+function normalizeReadingTotal(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : 0;
+}
+
+function syncFailureMessage(error: unknown, fallback: string) {
+  const raw = error instanceof Error ? error.message.trim() : "";
+  if (
+    !raw ||
+    /failed to fetch|networkerror|load failed|network request failed/i.test(raw)
+  ) {
+    return "Tidak dapat terhubung ke server sinkron. Periksa koneksi lalu coba lagi.";
+  }
+  return raw;
+}
+
+/** Server timestamps arrive as ISO strings; tolerate numeric values too. */
+function parseServerTimestamp(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+/* --------------------------- local cache info --------------------------- */
+
+export type LocalStorageEntry = { key: string; bytes: number };
+
+export type LocalStorageInfo = {
+  totalBytes: number;
+  entries: LocalStorageEntry[];
+  pdfDocuments: number;
+  pdfPages: number;
+};
+
+export type ClearCacheResult = {
+  removedLegacyKeys: string[];
+  pdfDocumentsCleared: number;
+  pdfPagesCleared: number;
+  bytesBefore: number;
+  bytesAfter: number;
+};
+
+function byteLength(value: string) {
+  try {
+    return new Blob([value]).size;
+  } catch {
+    return value.length * 2;
+  }
+}
+
+function readVelunaticaEntries(): LocalStorageEntry[] {
+  const entries: LocalStorageEntry[] = [];
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (!key || !key.startsWith("velunatica:")) continue;
+      const value = window.localStorage.getItem(key) ?? "";
+      entries.push({ key, bytes: byteLength(key) + byteLength(value) });
+    }
+  } catch {
+    return [];
+  }
+  entries.sort((a, b) => a.key.localeCompare(b.key));
+  return entries;
+}
+
+function sumBytes(entries: LocalStorageEntry[]) {
+  return entries.reduce((total, entry) => total + entry.bytes, 0);
+}
+
+/** Storage footprint of the active device plus the in-memory PDF cache sizes. */
+export function readLocalStorageInfo(): LocalStorageInfo {
+  const entries = readVelunaticaEntries();
+  const pdf = getPdfCacheStats();
+  return {
+    totalBytes: sumBytes(entries),
+    entries,
+    pdfDocuments: pdf.documents,
+    pdfPages: pdf.pages,
+  };
+}
+
+/**
+ * Safe cleanup: drop pre-v1 duplicate keys (only once the v1 state exists, so
+ * a not-yet-migrated device never loses legacy data) and empty the in-memory
+ * PDF cache. Reading data, sync key, and preferences are never touched.
+ */
+export function clearLocalCache(): ClearCacheResult {
+  const bytesBefore = sumBytes(readVelunaticaEntries());
+  const removedLegacyKeys: string[] = [];
+
+  try {
+    const hasV1State = window.localStorage.getItem(STATE_KEY) !== null;
+    if (hasV1State) {
+      for (const key of LEGACY_STORAGE_KEYS) {
+        if (window.localStorage.getItem(key) !== null) {
+          window.localStorage.removeItem(key);
+          removedLegacyKeys.push(key);
+        }
+      }
+    }
+  } catch {
+    // Storage unavailable: nothing to remove.
+  }
+
+  const pdf = clearPdfCache();
+  const bytesAfter = sumBytes(readVelunaticaEntries());
+
+  return {
+    removedLegacyKeys,
+    pdfDocumentsCleared: pdf.documents,
+    pdfPagesCleared: pdf.pages,
+    bytesBefore,
+    bytesAfter,
+  };
 }
 
 function systemAppTheme(): AppTheme {
@@ -297,6 +453,9 @@ function emptyLibrary(): LibraryState {
   return {
     appTheme: systemAppTheme(),
     paperTheme: "original",
+    readingTimerEnabled: false,
+    readingReminderMinutes: 0,
+    readingTotalMs: 0,
     progress: {},
     bookmarks: {},
     saved: [],
@@ -326,6 +485,11 @@ function readInitialState(): LibraryState {
         paperTheme: isPaperTheme(parsed.paperTheme)
           ? parsed.paperTheme
           : "original",
+        readingTimerEnabled: parsed.readingTimerEnabled === true,
+        readingReminderMinutes: normalizeReadingReminder(
+          parsed.readingReminderMinutes,
+        ),
+        readingTotalMs: normalizeReadingTotal(parsed.readingTotalMs),
         progress,
         bookmarks: normalizeBookmarks(parsed.bookmarks),
         saved: Array.isArray(parsed.saved)
@@ -356,6 +520,9 @@ function readInitialState(): LibraryState {
           ? storedApp
           : systemAppTheme(),
       paperTheme: isPaperTheme(storedPaper) ? storedPaper : "original",
+      readingTimerEnabled: false,
+      readingReminderMinutes: 0,
+      readingTotalMs: 0,
       progress: legacy ? normalizeProgress(legacy.progress) : {},
       bookmarks: legacy ? normalizeBookmarks(legacy.bookmarks) : {},
       saved:
@@ -575,6 +742,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<LibraryState>(() => ({
     appTheme: "dark",
     paperTheme: "original",
+    readingTimerEnabled: false,
+    readingReminderMinutes: 0,
+    readingTotalMs: 0,
     progress: {},
     bookmarks: {},
     saved: [],
@@ -586,6 +756,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [readingResetNonce, setReadingResetNonce] = useState(0);
 
   const stateRef = useRef(state);
   const versionRef = useRef(0);
@@ -628,6 +799,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         error?: string;
         version?: number;
         state?: SyncSnapshot | null;
+        updatedAt?: string | null;
       } | null;
 
       if (!response.ok || !data?.ok) {
@@ -636,17 +808,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
       versionRef.current = Number(data.version ?? 0);
       if (data.state) {
-        setState((current) => mergeLibraryState(current, data.state));
+        // Merge against the latest local state and mirror it into stateRef
+        // right away so an immediate push (syncNow) sends the merged result,
+        // never a stale snapshot. Local-only fields (reading time, themes)
+        // are preserved by mergeLibraryState and stay untouched by remote data.
+        const merged = mergeLibraryState(stateRef.current, data.state);
+        stateRef.current = merged;
+        setState(merged);
       }
-      setLastSyncedAt(Date.now());
+      setLastSyncedAt(parseServerTimestamp(data.updatedAt) ?? Date.now());
       setSyncError(null);
       setSyncStatus("synced");
       return true;
     } catch (error) {
       setSyncStatus("error");
-      setSyncError(
-        error instanceof Error ? error.message : "Gagal sinkron",
-      );
+      setSyncError(syncFailureMessage(error, "Gagal sinkron"));
       return false;
     }
   }, []);
@@ -679,11 +855,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           error?: string;
           version?: number;
           state?: SyncSnapshot | null;
+          updatedAt?: string | null;
         } | null;
 
         if (data?.ok) {
           versionRef.current = Number(data.version ?? versionRef.current);
-          setLastSyncedAt(Date.now());
+          setLastSyncedAt(parseServerTimestamp(data.updatedAt) ?? Date.now());
           setSyncError(null);
           setSyncStatus("synced");
           return true;
@@ -709,9 +886,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       return false;
     } catch (error) {
       setSyncStatus("error");
-      setSyncError(
-        error instanceof Error ? error.message : "Gagal sinkron",
-      );
+      setSyncError(syncFailureMessage(error, "Gagal sinkron"));
       return false;
     } finally {
       pushingRef.current = false;
@@ -768,8 +943,44 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const setAppTheme = useCallback((theme: AppTheme) => {
+    setState((current) => ({ ...current, appTheme: theme }));
+  }, []);
+
   const setPaperTheme = useCallback((theme: PaperTheme) => {
     setState((current) => ({ ...current, paperTheme: theme }));
+  }, []);
+
+  const setReadingTimerEnabled = useCallback((enabled: boolean) => {
+    setState((current) => ({ ...current, readingTimerEnabled: enabled }));
+  }, []);
+
+  const setReadingReminderMinutes = useCallback(
+    (minutes: ReadingReminderMinutes) => {
+      setState((current) => ({
+        ...current,
+        readingReminderMinutes: normalizeReadingReminder(minutes),
+      }));
+    },
+    [],
+  );
+
+  // Additive update: always applied to the current local total inside the
+  // functional updater, so a concurrent sync merge can never overwrite or
+  // roll back time accumulated on this device.
+  const addReadingMs = useCallback((deltaMs: number) => {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    const amount = Math.round(deltaMs);
+    if (amount <= 0) return;
+    setState((current) => ({
+      ...current,
+      readingTotalMs: normalizeReadingTotal(current.readingTotalMs) + amount,
+    }));
+  }, []);
+
+  const resetReadingTotal = useCallback(() => {
+    setState((current) => ({ ...current, readingTotalMs: 0 }));
+    setReadingResetNonce((value) => value + 1);
   }, []);
 
   const setProgress = useCallback(
@@ -952,22 +1163,35 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const syncNow = useCallback(async () => {
     if (!syncKey) return;
-    // Pulling merges the server state locally; the debounced push then sends
-    // the merged result back with the fresh version.
-    await pullFromServer(syncKey);
-  }, [syncKey, pullFromServer]);
+    // Pull first (merging remote into the freshest local state), then push
+    // the merged result back immediately instead of waiting for the debounce.
+    const pulled = await pullFromServer(syncKey);
+    if (!pulled) return;
+    await pushSnapshot(syncKey);
+  }, [syncKey, pullFromServer, pushSnapshot]);
 
   const value = useMemo<LibraryContextValue>(
     () => ({
       hydrated,
       appTheme: state.appTheme,
       paperTheme: state.paperTheme,
+      readingTimerEnabled: state.readingTimerEnabled === true,
+      readingReminderMinutes: normalizeReadingReminder(
+        state.readingReminderMinutes,
+      ),
+      readingTotalMs: normalizeReadingTotal(state.readingTotalMs),
+      readingResetNonce,
       progress: state.progress,
       bookmarks: state.bookmarks,
       saved: state.saved,
       highlights: state.highlights,
       toggleAppTheme,
+      setAppTheme,
       setPaperTheme,
+      setReadingTimerEnabled,
+      setReadingReminderMinutes,
+      addReadingMs,
+      resetReadingTotal,
       setProgress,
       toggleBookmark,
       toggleSaved,
@@ -986,12 +1210,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       hydrated,
       state.appTheme,
       state.paperTheme,
+      state.readingTimerEnabled,
+      state.readingReminderMinutes,
+      state.readingTotalMs,
+      readingResetNonce,
       state.progress,
       state.bookmarks,
       state.saved,
       state.highlights,
       toggleAppTheme,
+      setAppTheme,
       setPaperTheme,
+      setReadingTimerEnabled,
+      setReadingReminderMinutes,
+      addReadingMs,
+      resetReadingTotal,
       setProgress,
       toggleBookmark,
       toggleSaved,

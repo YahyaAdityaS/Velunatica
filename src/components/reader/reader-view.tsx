@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   useCallback,
@@ -112,6 +112,7 @@ export function ReaderView({
   initialPage: number | null;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const reduceMotion = useReducedMotion();
   const {
     hydrated,
@@ -124,6 +125,10 @@ export function ReaderView({
     toggleBookmark,
     addHighlight,
     removeHighlight,
+    readingTimerEnabled,
+    readingReminderMinutes,
+    readingResetNonce,
+    addReadingMs,
   } = useLibrary();
 
   const total = book.pages.length;
@@ -238,11 +243,107 @@ export function ReaderView({
     scheduleHide();
   }, [scheduleHide]);
 
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, duration = 2200) => {
     setToast(message);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), duration);
   }, []);
+
+  /* --------------------------- reading timer ------------------------- */
+
+  const isReaderRoute = pathname === `/baca/${book.id}`;
+  const [pageAttention, setPageAttention] = useState(true);
+  // Active reading milliseconds since the last reminder/reset. Only ticks
+  // while the reader counts, so paused time never eats into the interval.
+  const reminderElapsedRef = useRef(0);
+
+  useEffect(() => {
+    const sync = () => {
+      setPageAttention(
+        document.visibilityState === "visible" && document.hasFocus(),
+      );
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
+    window.addEventListener("pageshow", sync);
+    window.addEventListener("pagehide", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
+      window.removeEventListener("pageshow", sync);
+      window.removeEventListener("pagehide", sync);
+    };
+  }, []);
+
+  // Changing the reminder interval (or toggling/resetting the timer) starts
+  // the interval count from zero, so leftover time from an older interval can
+  // never fire an unexpected toast right away.
+  useEffect(() => {
+    reminderElapsedRef.current = 0;
+  }, [readingReminderMinutes, readingTimerEnabled, readingResetNonce]);
+
+  useEffect(() => {
+    if (!readingTimerEnabled || !pageAttention || !isReaderRoute) return;
+
+    const intervalMs = readingReminderMinutes * 60_000;
+    let last = performance.now();
+    let pendingMs = 0;
+
+    // Cap each slice so a sleeping laptop that never fired blur/visibility
+    // can't credit minutes of sleep as reading time on the next tick.
+    const accrue = () => {
+      const now = performance.now();
+      const delta = Math.min(Math.max(now - last, 0), 2000);
+      last = now;
+      pendingMs += delta;
+      reminderElapsedRef.current += delta;
+    };
+
+    const flush = () => {
+      if (pendingMs <= 0) return;
+      addReadingMs(pendingMs);
+      pendingMs = 0;
+    };
+
+    const onTick = () => {
+      accrue();
+      if (intervalMs > 0 && reminderElapsedRef.current >= intervalMs) {
+        reminderElapsedRef.current = 0;
+        showToast(
+          `Sudah ${readingReminderMinutes} menit membaca — istirahatkan mata sejenak.`,
+          4500,
+        );
+      }
+      if (pendingMs >= 15_000) flush();
+    };
+
+    const onPageHide = () => {
+      accrue();
+      flush();
+    };
+
+    const timer = window.setInterval(onTick, 1000);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+      // Flush the tail when pausing (tab hidden, blur) or leaving the book.
+      accrue();
+      flush();
+    };
+  }, [
+    readingTimerEnabled,
+    pageAttention,
+    isReaderRoute,
+    readingReminderMinutes,
+    addReadingMs,
+    showToast,
+  ]);
 
   const resetMagnify = useCallback(() => {
     setMagnify(false);

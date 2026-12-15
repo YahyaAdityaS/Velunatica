@@ -19,8 +19,8 @@ const features = [
   },
   {
     index: "02",
-    title: "Penanda & catatan",
-    body: "Simpan halaman, kutipan, dan catatan pendek. Semuanya tersimpan per buku dan bisa dibuka lagi kapan saja.",
+    title: "Penanda, catatan & waktu baca",
+    body: "Simpan halaman, kutipan, catatan pendek, hingga durasi membaca aktif secara lokal untuk menjaga ritme tiap sesi.",
   },
   {
     index: "03",
